@@ -20,3 +20,4 @@ __pycache__/
 *.pt
 ia_training/checkpoints_h128/
 ia_training/export_h128/
+glosario_medico_esp32/glosario_datos.h

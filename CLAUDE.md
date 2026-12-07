@@ -179,6 +179,23 @@ ia_training/.venv/bin/python ia_training/serial_log.py --port /dev/cu.usbserial-
 
 **Regla fp-contract (crítica):** los resultados deben ser bit-idénticos entre numpy, Mac y ESP32, así que NO puede haber contracción FMA. Mac: `-ffp-contract=off`. ESP32 (Xtensa tiene `madd.s`): cada .cpp incluye `ti_fp.h` (`#pragma GCC optimize ("fp-contract=off")`); plan B: `--build-property "compiler.cpp.extra_flags=-ffp-contract=off"`. Sin libm (`ti_exp` propia), constantes en hex-float y Python en float32 estricto. El sketch usa `tft.cp437(true)` (ñ y tildes en CP437). `model_weights.h` es generado: no editar a mano.
 
+## Glosario médico (sin IA generativa)
+
+`glosario_medico_esp32/`: diccionario médico/enfermería offline. Busca la palabra (normalizada sin tildes, con plural/singular, prefijo, "contiene" y Levenshtein ≤2) y muestra el texto real de la fuente: no genera texto. Fuentes abiertas: MedlinePlus en español (dominio público NLM), Wikcionario y Wikipedia (CC BY-SA 4.0). Nada de libros con copyright (p. ej. Mosby): el repo es público. Texto en CP437, bloques de ~8 KB comprimidos con deflate crudo y descomprimidos con `tinfl` de la ROM (`#include "miniz.h"`, `tinfl_decompressor` estático: ~11 KB, no cabe en la pila del loop). Necesita `PartitionScheme=huge_app`.
+
+```bash
+cd ia_training
+python3 -I medico/fuente_medlineplus.py data/medico/raw/mplus_topics_*.xml data/medico/medlineplus.jsonl
+python3 -I medico/fuente_wikcionario.py data/medico/raw/eswiktionary.xml.bz2 data/medico/wikcionario.jsonl
+python3 -I medico/fuente_wikipedia.py data/medico/wikipedia.jsonl 2
+python3 -I medico/empaquetar.py ../glosario_medico_esp32/glosario_datos.h data/medico/glosario.bin data/medico/{wikcionario,medlineplus,wikipedia}.jsonl
+python3 medico/consulta.py fiebre hipertencion     # misma búsqueda, en el Mac
+medico/subir_glosario.sh                            # compila + sube (huge_app)
+.venv/bin/python medico/terminal_placa.py           # preguntar por serie; o web http://<IP de la barra>/
+```
+
+`glosario_datos.h` es generado y no se commitea. Si existe `glosario_medico_esp32/secrets.h` (copia de la del reloj, ignorada) arranca la web.
+
 ---
 
 ## Troubleshooting rápido
