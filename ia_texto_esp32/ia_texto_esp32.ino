@@ -6,6 +6,8 @@
  * maquina de escribir. Sin WiFi.
  *
  * Arranque: mini-consola (model.load / mem.info / selftest) y luego generacion infinita.
+ * El modelo corre en una tarea del nucleo 0 y deja letras en una cola; loop() (nucleo 1)
+ * las escribe en pantalla. Asi la pantalla nunca se congela esperando al modelo.
  * Regenerar pesos: ver ia_training/README.md  (model_weights.h es generado).
  *
  * Compilar:
@@ -39,21 +41,18 @@ static uint16_t COL_BG, COL_TEXT, COL_PROMPT_TXT, COL_DIM, COL_TITLE, COL_PROMPT
 static const int16_t SCR_W = 320, SCR_H = 240;
 static const int16_t CON_LEFT = 6, CON_LINE_H = 9;
 static const int16_t BAR_H = 14;
-static const int16_t TXT_SIZE = 2;
-static const int16_t CHAR_W = 6 * TXT_SIZE, LINE_H = 9 * TXT_SIZE;   // 12 x 18
+static const int16_t TXT_SIZE = 1;                                   // 1 = letra chica, 2 = grande
+static const int16_t LINE_GAP = (TXT_SIZE == 1) ? 2 : 0;             // aire entre lineas con letra chica
+static const int16_t CHAR_W = 6 * TXT_SIZE, LINE_H = 9 * TXT_SIZE + LINE_GAP;   // 6 x 11
 static const int16_t BODY_X = CON_LEFT, BODY_Y = 20;
-static const int16_t COLS = (SCR_W - 2 * CON_LEFT) / CHAR_W;         // 25
-static const int16_t ROWS = (SCR_H - BODY_Y) / LINE_H;               // 12
+static const int16_t COLS = (SCR_W - 2 * CON_LEFT) / CHAR_W;         // 51
+static const int16_t ROWS = (SCR_H - BODY_Y) / LINE_H;               // 20
 
 static uint8_t lines[ROWS][COLS];   // CP437, 0 = vacio
 static bool    isPrompt[ROWS][COLS];
 static int16_t curRow = 0, curCol = 0;
 static bool    capNext = true;
 static bool    cursorOn = false;
-
-// ---- Estado de metricas ----
-static float    lastToks = 0;
-static uint32_t inferUs = 0;
 
 // ==================== Mini-consola de arranque ====================
 static int16_t conY = 0;
@@ -111,64 +110,44 @@ static uint32_t runGolden(bool sample, uint32_t* usOut) {
 }
 
 // ==================== Pantalla de texto ====================
-static void cellXY(int r, int c, int16_t& x, int16_t& y) { x = BODY_X + c * CHAR_W; y = BODY_Y + r * LINE_H; }
+// Todo el dibujo pasa por canvases en RAM y se envia en un solo bloque:
+// nada de fillRect + redibujar (eso era lo que parpadeaba en el scroll).
+static GFXcanvas16 cellCv(CHAR_W, LINE_H);          // 1 celda: letra + cursor   (432 B)
+static GFXcanvas16 rowCv(COLS * CHAR_W, LINE_H);    // 1 fila completa          (~10.8 KB)
+static GFXcanvas16 barCv(SCR_W, BAR_H);             // barra de estado          (~9 KB)
 
-static void drawCell(int r, int c) {
+static inline uint16_t cellColor(int r, int c) { return isPrompt[r][c] ? COL_PROMPT_TXT : COL_TEXT; }
+
+static void drawCell(int r, int c, bool cursor) {
+    cellCv.fillScreen(COL_BG);
     uint8_t ch = lines[r][c];
-    if (!ch) return;
-    int16_t x, y; cellXY(r, c, x, y);
-    uint16_t col = isPrompt[r][c] ? COL_PROMPT_TXT : COL_TEXT;
-    tft.drawChar(x, y, ch, col, col, TXT_SIZE);   // fg==bg: no pinta fondo
+    if (ch) cellCv.drawChar(0, 0, ch, cellColor(r, c), COL_BG, TXT_SIZE);
+    if (cursor) cellCv.fillRect(0, LINE_H - 3, CHAR_W - 2, 2, COL_CURSOR);
+    tft.drawRGBBitmap(BODY_X + c * CHAR_W, BODY_Y + r * LINE_H, cellCv.getBuffer(), CHAR_W, LINE_H);
+}
+
+static void drawRow(int r) {
+    rowCv.fillScreen(COL_BG);
+    for (int c = 0; c < COLS; c++)
+        if (lines[r][c]) rowCv.drawChar(c * CHAR_W, 0, lines[r][c], cellColor(r, c), COL_BG, TXT_SIZE);
+    tft.drawRGBBitmap(BODY_X, BODY_Y + r * LINE_H, rowCv.getBuffer(), COLS * CHAR_W, LINE_H);
 }
 
 static void cursorDraw(bool on) {
     if (curCol >= COLS) { cursorOn = false; return; }
-    int16_t x, y; cellXY(curRow, curCol, x, y);
-    tft.fillRect(x, y, CHAR_W, LINE_H, COL_BG);
-    if (on) tft.drawChar(x, y, '_', COL_CURSOR, COL_CURSOR, TXT_SIZE);
+    drawCell(curRow, curCol, on);
     cursorOn = on;
-}
-
-// espera ms parpadeando el cursor
-static void waitMs(uint32_t ms) {
-    uint32_t t0 = millis();
-    while (millis() - t0 < ms) {
-        bool on = (((millis() - t0) / 250) & 1) == 0;
-        if (on != cursorOn) cursorDraw(on);
-        delay(10);
-    }
-}
-
-static void redrawBody() {
-    tft.fillRect(0, BODY_Y, SCR_W, SCR_H - BODY_Y, COL_BG);
-    for (int r = 0; r < ROWS; r++) for (int c = 0; c < COLS; c++) drawCell(r, c);
-}
-
-static void clearBody() {
-    memset(lines, 0, sizeof(lines)); memset(isPrompt, 0, sizeof(isPrompt));
-    curRow = curCol = 0; capNext = true;
-    tft.fillRect(0, BODY_Y, SCR_W, SCR_H - BODY_Y, COL_BG);
 }
 
 static void newLine() {
     if (cursorOn) cursorDraw(false);
     curCol = 0;
     if (curRow < ROWS - 1) { curRow++; return; }
+    // scroll: mover el buffer y reenviar cada fila ya armada (sin borrar la pantalla)
     memmove(lines[0], lines[1], sizeof(lines) - sizeof(lines[0]));
     memmove(isPrompt[0], isPrompt[1], sizeof(isPrompt) - sizeof(isPrompt[0]));
     memset(lines[ROWS - 1], 0, COLS); memset(isPrompt[ROWS - 1], 0, COLS);
-    redrawBody();
-}
-
-static void drawBar() {
-    tft.fillRect(0, 0, SCR_W, BAR_H, COL_BG);
-    char b[64];
-    if (lastToks > 0) snprintf(b, sizeof(b), "%s  %.0f tok/s  heap %uK  T%.1f k%d", MODEL_NAME, lastToks,
-                               (unsigned)(ESP.getFreeHeap() / 1024), TEMP, TOPK);
-    else snprintf(b, sizeof(b), "%s  heap %uK  T%.1f k%d", MODEL_NAME, (unsigned)(ESP.getFreeHeap() / 1024), TEMP, TOPK);
-    tft.setTextSize(1); tft.setTextColor(COL_BAR);
-    tft.setCursor(CON_LEFT, 3); tft.print(b);
-    tft.drawFastHLine(0, 15, SCR_W, COL_DIM);
+    for (int r = 0; r < ROWS; r++) drawRow(r);
 }
 
 static inline bool isLetterId(uint8_t id) {
@@ -193,50 +172,35 @@ static void putId(uint8_t id, bool prompt) {
     else if (endsSentence(id)) capNext = true;
     lines[curRow][curCol] = ch;
     isPrompt[curRow][curCol] = prompt;
-    if (cursorOn) cursorDraw(false);
-    drawCell(curRow, curCol);
+    drawCell(curRow, curCol, false);
     curCol++;
+    if (curCol < COLS) cursorDraw(true);   // cursor fijo justo detras de la letra
 }
 
 // Capitaliza nombres propios al inicio de la palabra
-static void capitalizeNames(uint8_t* w, int n, bool& forceCap) {
+static bool isName(const uint8_t* w, int n) {
     char s[2 * COLS + 1]; int k = 0;
     for (int i = 0; i < n && isLetterId(w[i]) && k < 2 * COLS - 2; i++) {
         const char* u = MODEL_VOCAB_UTF8[w[i]];
         while (*u) s[k++] = *u++;
     }
     s[k] = 0;
-    forceCap = false;
-    for (const char* nm : NAMES) if (!strcmp(s, nm)) { forceCap = true; break; }
+    for (const char* nm : NAMES) if (!strcmp(s, nm)) return true;
+    return false;
 }
 
-// Emite una palabra (ids) con salto de linea si no cabe y retardo de maquina de escribir.
-static void emitWord(uint8_t* w, int n, bool prompt) {
-    if (n == 0) return;
-    if (curCol + n > COLS && curCol > 0) newLine();
-    bool fc; capitalizeNames(w, n, fc);
-    if (fc) capNext = true;
-    for (int i = 0; i < n; i++) {
-        putId(w[i], prompt);
-        if (prompt) waitMs(15);
-        else {
-            uint32_t d = 30 + (esp_random() % 25);
-            if (endsSentence(w[i])) d += 220; else if (pauseShort(w[i])) d += 100;
-            waitMs(d);
-        }
-    }
-}
+// ==================== Generacion (tarea en el nucleo 0) ====================
+// El modelo genera sin parar y deja eventos en una cola; la pantalla (loop, nucleo 1)
+// los consume a ritmo de maquina de escribir. Ninguno bloquea al otro.
+enum : uint8_t { EV_PROMPT = 1, EV_GEN = 2, EV_PARA_END = 3 };
+static const int EVQ_LEN = 256;
+static QueueHandle_t evq;
 
-static void emitSpace(bool prompt) {
-    if (curCol == 0 || curCol >= COLS) return;   // sin espacio al inicio de linea
-    putId(1, prompt);
-    waitMs(prompt ? 15 : 30);
-}
+static volatile float    lastToks = 0;   // escritos por la tarea, leidos por la pantalla
+static volatile uint32_t paraCount = 0;
 
-// ==================== Generacion ====================
-static char    txt[MAX_CHARS * 2 + 64];
-static int     txtLen = 0;
-static int     genChars = 0;
+static char txt[MAX_CHARS * 2 + 64];
+static int  txtLen = 0;
 
 static void txtAppend(uint8_t id) {
     const char* u = MODEL_VOCAB_UTF8[id];
@@ -244,66 +208,127 @@ static void txtAppend(uint8_t id) {
     txt[txtLen] = 0;
 }
 
-// Genera un token (medido) y lo devuelve
-static uint8_t genToken() {
-    uint32_t t0 = micros();
-    int t = tinyia::ti_sample_topk(gru.logits(), MODEL_VOCAB, TEMP, TOPK, rng);
-    gru.step((uint8_t)t);
-    inferUs += micros() - t0;
-    genChars++;
-    txtAppend((uint8_t)t);
-    return (uint8_t)t;
+static inline void pushEv(uint8_t type, uint8_t id) {
+    uint16_t e = ((uint16_t)type << 8) | id;
+    xQueueSend(evq, &e, portMAX_DELAY);   // si la pantalla va atras, la tarea espera aqui
 }
 
-static void generateParagraph() {
-    uint32_t seed = esp_random();
-    rng.seed(seed);
-    gru.reset();
-    clearBody();
-    txtLen = 0; txt[0] = 0; genChars = 0; inferUs = 0;
-    const char* prompt = PROMPTS[esp_random() % (sizeof(PROMPTS) / sizeof(PROMPTS[0]))];
-    Serial.printf("[par] seed=%u prompt=\"%s\"\n", (unsigned)seed, prompt);
+static void genTask(void*) {
+    for (;;) {
+        uint32_t seed = esp_random();
+        rng.seed(seed);
+        gru.reset();
+        txtLen = 0; txt[0] = 0;
+        const char* prompt = PROMPTS[esp_random() % (sizeof(PROMPTS) / sizeof(PROMPTS[0]))];
+        Serial.printf("[par] seed=%u prompt=\"%s\"\n", (unsigned)seed, prompt);
 
-    // prompt: teclearlo y alimentarlo al modelo
-    uint8_t pids[64];
-    int np = tinyia::ti_encode_utf8(prompt, MODEL_VOCAB_UTF8, MODEL_VOCAB, pids, 64);
-    gru.feed(pids, np);
-    uint8_t w[COLS + 1]; int wn = 0;
-    for (int i = 0; i < np; i++) {
-        if (pids[i] == 1) { emitWord(w, wn, true); wn = 0; emitSpace(true); }
-        else if (wn < COLS) w[wn++] = pids[i];
-    }
-    emitWord(w, wn, true); wn = 0;
+        uint8_t pids[64];
+        int np = tinyia::ti_encode_utf8(prompt, MODEL_VOCAB_UTF8, MODEL_VOCAB, pids, 64);
+        gru.feed(pids, np);
+        for (int i = 0; i < np; i++) pushEv(EV_PROMPT, pids[i]);
 
-    // generacion palabra a palabra (lookahead hasta espacio, salto de linea o COLS letras)
-    bool done = false;
-    while (!done) {
-        wn = 0;
-        int delim = -1;
-        while (wn < COLS) {
-            uint8_t t = genToken();
-            if (t == 0 || t == 1) { delim = t; break; }
-            w[wn++] = t;
-            if (genChars >= MAX_CHARS) { done = true; break; }
+        int genChars = 0;
+        uint32_t inferUs = 0;
+        for (;;) {
+            uint32_t t0 = micros();
+            int t = tinyia::ti_sample_topk(gru.logits(), MODEL_VOCAB, TEMP, TOPK, rng);
+            gru.step((uint8_t)t);
+            inferUs += micros() - t0;
+            genChars++;
+            txtAppend((uint8_t)t);
+            pushEv(EV_GEN, (uint8_t)t);
+            vTaskDelay(1);   // deja correr la tarea IDLE del nucleo 0 (watchdog)
+            if ((t == 0 && genChars >= MIN_CHARS) || genChars >= MAX_CHARS) break;
         }
-        emitWord(w, wn, false);
-        if (delim == 1) emitSpace(false);
-        else if (delim == 0) {
-            if (genChars >= MIN_CHARS) done = true;
-            else { newLine(); capNext = true; waitMs(100); }
-        }
-        if (genChars >= MAX_CHARS) done = true;
-        if ((genChars & 63) == 0) drawBar();
+        lastToks = inferUs ? genChars * 1e6f / (float)inferUs : 0;
+        paraCount++;
+        Serial.printf("[gen] chars=%d infer_us=%lu tok/s=%.1f heap=%u minheap=%u\n", genChars,
+                      (unsigned long)inferUs, lastToks, (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap());
+        Serial.println(txt);
+        pushEv(EV_PARA_END, 0);
     }
-    if (cursorOn) cursorDraw(false);
+}
 
-    lastToks = inferUs ? genChars * 1e6f / (float)inferUs : 0;
-    Serial.printf("[gen] chars=%d infer_us=%lu tok/s=%.1f heap=%u minheap=%u\n", genChars, (unsigned long)inferUs,
-                  lastToks, (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap());
-    Serial.println(txt);
-    drawBar();
-    newLine(); newLine();   // linea en blanco
-    waitMs(2500);
+// ==================== Maquina de escribir (loop, nucleo 1) ====================
+static uint8_t  wIds[COLS];         // palabra pendiente (ids) y si cada letra es del prompt
+static bool     wPrompt[COLS];
+static int      wLen = 0, wPos = 0;
+static int      wDelim = -1;        // 0 = '\n', 1 = espacio, EV_PARA_END, -1 = ninguno (palabra larga)
+static bool     wReady = false, wStarted = false;
+static uint32_t nextAt = 0, lastTyped = 0, lastBar = 0;
+
+static void drawBar() {
+    barCv.fillScreen(COL_BG);
+    barCv.setTextSize(1);
+    barCv.setTextColor(COL_TITLE);
+    barCv.setCursor(CON_LEFT, 3); barCv.print(MODEL_NAME);
+    char b[48];
+    float tk = lastToks;
+    snprintf(b, sizeof(b), "%.0f tok/s  buf %3u  heap %uK", tk, (unsigned)uxQueueMessagesWaiting(evq),
+             (unsigned)(ESP.getFreeHeap() / 1024));
+    barCv.setTextColor(COL_BAR);
+    barCv.setCursor(SCR_W - CON_LEFT - 6 * (int)strlen(b), 3); barCv.print(b);
+    barCv.drawFastHLine(0, BAR_H - 1, SCR_W, COL_DIM);
+    tft.drawRGBBitmap(0, 0, barCv.getBuffer(), SCR_W, BAR_H);
+}
+
+// Lee de la cola (sin bloquear) hasta tener una palabra completa con su separador.
+static bool fillWord() {
+    uint16_t e;
+    while (!wReady && xQueueReceive(evq, &e, 0) == pdTRUE) {
+        uint8_t type = e >> 8, id = e & 0xFF;
+        if (type == EV_PARA_END)       { wDelim = EV_PARA_END; wReady = true; }
+        else if (id == 0 || id == 1)   { wDelim = id;          wReady = true; }
+        else {
+            wIds[wLen] = id; wPrompt[wLen] = (type == EV_PROMPT); wLen++;
+            if (wLen == COLS) { wDelim = -1; wReady = true; }
+        }
+    }
+    return wReady;
+}
+
+static uint32_t charDelay(uint8_t id, bool prompt) {
+    if (prompt) return 15;
+    uint32_t d = 30 + (esp_random() % 25);
+    if (endsSentence(id)) d += 220; else if (pauseShort(id)) d += 100;
+    return d;
+}
+
+// Avanza un paso de la maquina de escribir. Nunca espera al modelo.
+static void typeStep(uint32_t now) {
+    if ((int32_t)(now - nextAt) < 0) return;
+    if (!fillWord()) return;   // el modelo aun no tiene la palabra completa: seguir parpadeando
+
+    if (!wStarted) {           // antes de la primera letra: decidir salto de linea y mayuscula
+        wStarted = true;
+        if (wLen > 0 && curCol > 0 && curCol + wLen > COLS) newLine();
+        if (wLen > 0 && isName(wIds, wLen)) capNext = true;
+    }
+    if (wPos < wLen) {
+        putId(wIds[wPos], wPrompt[wPos]);
+        nextAt = now + charDelay(wIds[wPos], wPrompt[wPos]);
+        wPos++;
+        lastTyped = now;
+        return;
+    }
+    // palabra terminada: aplicar el separador
+    bool prompt = wLen > 0 && wPrompt[wLen - 1];
+    if (wDelim == 1) {
+        if (curCol > 0 && curCol < COLS) { putId(1, prompt); }
+        nextAt = now + (prompt ? 15 : 30);
+    } else if (wDelim == 0) {
+        newLine(); capNext = true;
+        nextAt = now + 100;
+    } else if (wDelim == EV_PARA_END) {
+        if (curCol > 0) newLine();
+        newLine();                 // linea en blanco entre parrafos
+        capNext = true;
+        drawBar();
+        nextAt = now + 2500;
+    }
+    if (curCol < COLS) cursorDraw(true);
+    lastTyped = now;
+    wLen = wPos = 0; wDelim = -1; wReady = wStarted = false;
 }
 
 // ==================== setup / loop ====================
@@ -371,11 +396,27 @@ void setup() {
 
     conPrompt("generate()");
     lastToks = toks;
+
+    cellCv.cp437(true); rowCv.cp437(true); barCv.cp437(true);
+    evq = xQueueCreate(EVQ_LEN, sizeof(uint16_t));
+    // modelo en el nucleo 0; loop() (pantalla) corre en el nucleo 1
+    xTaskCreatePinnedToCore(genTask, "gen", 8192, nullptr, 1, nullptr, 0);
+
     delay(1200);
     tft.fillScreen(COL_BG);
     drawBar();
+    nextAt = lastTyped = millis();
 }
 
 void loop() {
-    generateParagraph();
+    uint32_t now = millis();
+    typeStep(now);
+
+    // cursor: fijo mientras escribe, parpadea si esta en pausa
+    uint32_t idle = now - lastTyped;
+    bool want = idle < 400 || ((idle / 400) & 1) == 0;
+    if (want != cursorOn && curCol < COLS) cursorDraw(want);
+
+    if (now - lastBar >= 1000) { lastBar = now; drawBar(); }
+    delay(1);
 }
