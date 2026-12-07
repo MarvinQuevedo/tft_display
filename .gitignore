@@ -9,3 +9,12 @@ build/
 
 # macOS
 .DS_Store
+
+# IA training
+ia_training/.venv/
+ia_training/data/
+ia_training/checkpoints/
+ia_training/export/
+ia_training/runs/
+__pycache__/
+*.pt

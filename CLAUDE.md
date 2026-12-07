@@ -11,6 +11,9 @@ tft_display/
 ├── tft_display_uno/        # Terminal Mini-BASIC en Arduino Uno + ILI9341
 ├── tft_display_esp32s/     # Sketches para ESP32 + ST7789V
 ├── libraries/EspTftDisplay/ # Librería: pines + init del ST7789V para reusar en sketches ESP32
+├── libraries/EspTinyIA/    # Motor de inferencia int8 (GRU char-level), C++ puro, sin malloc
+├── ia_training/            # Entrenamiento (PyTorch), export int8, referencia numpy y tests nativos
+├── ia_texto_esp32/         # Sketch: mini IA de texto (Quijote) en ESP32 + TFT, con model_weights.h generado
 ├── tft_diag/               # Herramientas de diagnóstico
 ├── tft_orientation_probe/  # Probe para detectar rotación correcta
 ├── serial_tools/           # send_program.py (helper Python para el Uno)
@@ -156,6 +159,25 @@ Sketch principal: `tft_display_uno/tft_display_uno.ino`
 | `Adafruit_ST7735 and ST7789` | ESP32 + ST7789V |
 | `Adafruit_GFX` | Ambas plataformas |
 | `Adafruit_BusIO` | Dependencia de Adafruit |
+
+---
+
+## Mini IA (char-GRU)
+
+GRU char-level de 2 capas (H=160, ~257k params) entrenada con el Quijote (Gutenberg pg2000), cuantizada a int8 y ejecutada en el ESP32 con `libraries/EspTinyIA`. Detalle en `ia_training/README.md` y `ia_training/PLAN.md`.
+
+```bash
+cd ia_training   # venv local: ~/.local/bin/uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements.txt
+.venv/bin/python prepare_data.py && .venv/bin/python train.py --steps 4000 --device auto
+.venv/bin/python export.py                                   # genera ../ia_texto_esp32/model_weights.h
+make -C native_test && ./native_test/build/test_ops && ./native_test/build/tinyia_native --selftest
+.venv/bin/python compare_native.py                           # logits bit-identicos numpy vs C++
+cd .. && arduino-cli compile --upload --port /dev/cu.usbserial-0001 --fqbn esp32:esp32:esp32 \
+    --library libraries/EspTftDisplay --library libraries/EspTinyIA ia_texto_esp32   # `upload` solo no acepta --library
+ia_training/.venv/bin/python ia_training/serial_log.py --port /dev/cu.usbserial-0001 --seconds 60
+```
+
+**Regla fp-contract (crítica):** los resultados deben ser bit-idénticos entre numpy, Mac y ESP32, así que NO puede haber contracción FMA. Mac: `-ffp-contract=off`. ESP32 (Xtensa tiene `madd.s`): cada .cpp incluye `ti_fp.h` (`#pragma GCC optimize ("fp-contract=off")`); plan B: `--build-property "compiler.cpp.extra_flags=-ffp-contract=off"`. Sin libm (`ti_exp` propia), constantes en hex-float y Python en float32 estricto. El sketch usa `tft.cp437(true)` (ñ y tildes en CP437). `model_weights.h` es generado: no editar a mano.
 
 ---
 
