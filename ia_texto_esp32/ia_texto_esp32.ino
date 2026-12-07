@@ -405,9 +405,22 @@ static bool fillWord() {
     return wReady;
 }
 
+// Modo pagina: cada parrafo en pantalla limpia (frase + resultado), pausa y el siguiente.
+static const bool     PAGE_MODE     = true;
+static const uint32_t PAGE_PAUSE_MS = 5000;
+static uint16_t       parChars      = 0;    // letras generadas en el parrafo actual
+
+static void clearBody() {
+    memset(lines, 0, sizeof(lines)); memset(kind, 0, sizeof(kind));
+    curRow = curCol = 0; cursorOn = false;
+    tft.fillRect(BODY_X, BODY_Y, COLS * CHAR_W, ROWS * LINE_H, COL_BG);
+}
+
 // Linea tenue al empezar cada parrafo:  -- #3/16 · semilla 711175150 · azar --
 static void drawParaHeader(const Ev& e) {
-    if (curCol > 0) newLine();
+    if (PAGE_MODE) clearBody();
+    else if (curCol > 0) newLine();
+    parChars = 0;
     char b[COLS + 1];
     const char* how = e.src == SRC_RANDOM ? "azar" : e.src == SRC_CHOSEN ? "elegida" : "propia";
     if (e.src == SRC_CUSTOM) snprintf(b, sizeof(b), "%c%c frase propia %c semilla %lu %c%c", 0xC4, 0xC4, 0xFA,
@@ -445,6 +458,7 @@ static void typeStep(uint32_t now) {
     if (wPos < wLen) {
         putId(wIds[wPos], wPrompt[wPos]);
         totTyped++;
+        if (!wPrompt[wPos]) parChars++;
         nextAt = now + charDelay(wIds[wPos], wPrompt[wPos]);
         wPos++;
         lastTyped = now;
@@ -462,8 +476,14 @@ static void typeStep(uint32_t now) {
         if (curCol > 0) newLine();
         newLine();                 // linea en blanco entre parrafos
         capNext = true;
+        if (PAGE_MODE) {           // pie: cuantas letras; luego pausa para leer
+            char b[COLS + 1];
+            snprintf(b, sizeof(b), "%c%c %u letras %c siguiente en %lus %c%c", 0xC4, 0xC4, parChars, 0xFA,
+                     (unsigned long)(PAGE_PAUSE_MS / 1000), 0xC4, 0xC4);
+            for (const char* p = b; *p; p++) putRaw((uint8_t)*p, KIND_HDR);
+        }
         drawBar();
-        nextAt = now + (turbo ? 300 : PAUSE_PARAGRAPH_MS);
+        nextAt = now + (PAGE_MODE ? PAGE_PAUSE_MS : turbo ? 300 : PAUSE_PARAGRAPH_MS);
     } else if (wDelim == EV_PARA_START) {
         drawParaHeader(wEv);
         nextAt = now + (turbo ? 0 : 250);
