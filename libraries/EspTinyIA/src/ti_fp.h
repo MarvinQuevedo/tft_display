@@ -4,5 +4,6 @@
 #if defined(__clang__)
 #pragma clang fp contract(off)
 #elif defined(__GNUC__)
-#pragma GCC optimize ("fp-contract=off")
+// El core de Arduino compila con -Os; el motor va mucho mejor con -O2.
+#pragma GCC optimize ("O2", "fp-contract=off")
 #endif

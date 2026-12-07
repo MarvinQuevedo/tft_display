@@ -32,6 +32,41 @@ float ti_quant_absmax(const float* x, int8_t* q, int n) {
     return m / 127.0f;
 }
 
+static inline float TI_HOT ti_row_dot(const int8_t* w, const int8_t* xq, int cols, float rowscale, const float* bias, int i) {
+    int32_t a0 = 0, a1 = 0, a2 = 0, a3 = 0;
+    int j = 0;
+    for (; j + 4 <= cols; j += 4) {
+        a0 += (int32_t)w[j]     * xq[j];
+        a1 += (int32_t)w[j + 1] * xq[j + 1];
+        a2 += (int32_t)w[j + 2] * xq[j + 2];
+        a3 += (int32_t)w[j + 3] * xq[j + 3];
+    }
+    for (; j < cols; j++) a0 += (int32_t)w[j] * xq[j];
+    int32_t acc = (a0 + a1) + (a2 + a3);
+    float v = (float)acc * rowscale;
+    if (bias) v = v + bias[i];
+    return v;
+}
+
+void TI_HOT ti_matvec_q8_range(const TiQMatrix& M, const int8_t* const* chunks, int chunk_rows,
+                               const int8_t* xq, float* y, int r0, int r1) {
+    const int cols = M.cols;
+    for (int i = r0; i < r1; i++) {
+        const int8_t* w = chunks ? chunks[i / chunk_rows] + (size_t)(i % chunk_rows) * cols
+                                 : M.w + (size_t)i * cols;
+        y[i] = ti_row_dot(w, xq, cols, M.rowscale[i], M.bias, i);
+    }
+}
+
+void TI_HOT ti_matvec_q8_chunked(const TiQMatrix& M, const int8_t* const* chunks, int chunk_rows,
+                                 const int8_t* xq, float* y) {
+    const int cols = M.cols;
+    for (int i = 0; i < M.rows; i++) {
+        const int8_t* w = chunks[i / chunk_rows] + (size_t)(i % chunk_rows) * cols;
+        y[i] = ti_row_dot(w, xq, cols, M.rowscale[i], M.bias, i);
+    }
+}
+
 void TI_HOT ti_matvec_q8(const TiQMatrix& M, const int8_t* xq, float* y) {
     const int cols = M.cols;
     for (int i = 0; i < M.rows; i++) {

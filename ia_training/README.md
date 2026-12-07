@@ -24,3 +24,31 @@ ia_training/.venv/bin/python ia_training/serial_log.py --port /dev/cu.usbserial-
 Reglas de exactitud (ver `PLAN.md` seccion 0): matvec int8 con acumulador int32, `ti_exp` propia
 (sin libm), constantes en hex-float, float32 estricto en Python, sin FMA (`-ffp-contract=off`).
 Los hashes dorados se escriben en `model_weights.h` y los recalculan el test nativo y el ESP32.
+
+## Subir a la placa y ver la velocidad en vivo
+
+```bash
+ia_training/upload_esp32.sh                       # compila y sube ia_texto_esp32
+cd ia_training && .venv/bin/python speed_monitor.py   # velocidad en vivo (no reinicia la placa)
+```
+
+`upload_esp32.sh` crea `/tmp/esp32_upload.lock` mientras sube; `speed_monitor.py` suelta el
+puerto mientras ese archivo existe y se reconecta solo después.
+
+Controles en la placa:
+- **BOOT corto**: siguiente frase de la lista (corta el párrafo actual).
+- **BOOT largo** (>0.7 s): alterna impresión directa / efecto máquina de escribir.
+
+Por Serial (115200): `1`..`16` elige frase, `r` al azar, `p <texto>` frase propia,
+`t` alterna el efecto, `l` lista las frases.
+
+### Optimizaciones del motor (medidas en la placa, GRU 2x160)
+
+| Paso | letras/s |
+|---|---|
+| Base (`-Os`, pesos en flash) | 42.6 |
+| `-O2` en EspTinyIA | 47.7 |
+| + pesos en RAM (`cacheWeights`, trozos de 32 filas) | 72.7 |
+| + matvec repartida entre los 2 núcleos (`setParallel`) | 124.6 |
+
+Todas mantienen el resultado bit-exacto (el selftest del arranque compara los hashes).
