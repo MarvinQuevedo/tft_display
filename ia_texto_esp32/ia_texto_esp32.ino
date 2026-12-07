@@ -17,7 +17,13 @@
 #include <EspTftDisplay.h>   // pantalla ST7789V + pines
 #include <EspTinyIA.h>
 #include <esp_random.h>
+// Modelo: 0 = GRU 2x160 (mejor texto, ~125 letras/s); 1 = GRU 2x128 (~217 letras/s, algo peor)
+#define MODELO_128 0
+#if MODELO_128
+#include "model_weights_h128.h"
+#else
 #include "model_weights.h"
+#endif
 
 // ---- Parametros de generacion ----
 static const float    TEMP        = 0.8f;

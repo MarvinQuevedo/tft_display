@@ -18,3 +18,5 @@ ia_training/export/
 ia_training/runs/
 __pycache__/
 *.pt
+ia_training/checkpoints_h128/
+ia_training/export_h128/

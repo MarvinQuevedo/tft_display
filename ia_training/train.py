@@ -94,6 +94,7 @@ def main():
     ap.add_argument("--device", default="auto")
     ap.add_argument("--hidden", type=int, default=C.HIDDEN)
     ap.add_argument("--layers", type=int, default=C.LAYERS)
+    ap.add_argument("--out-dir", default=C.CKPT_DIR)
     args = ap.parse_args()
     train, val = load(C.TRAIN_BIN), load(C.VAL_BIN)
     dev = pick_device(train, args) if args.device == "auto" else args.device
@@ -104,7 +105,7 @@ def main():
     opt = torch.optim.AdamW(model.parameters(), lr=C.LR_MAX, weight_decay=0.0)
     step_fn = make_step(model, opt, dev)
     streams = Streams(train, C.BATCH, C.SEQ_LEN, dev)
-    os.makedirs(C.CKPT_DIR, exist_ok=True)
+    os.makedirs(args.out_dir, exist_ok=True)
     h, best, t0, run = None, 1e9, time.time(), 0.0
     meta = dict(hidden=args.hidden, layers=args.layers, emb=C.EMB, vocab=C.V)
     for step in range(args.steps):
@@ -123,10 +124,10 @@ def main():
             print("step %d/%d train %.4f val %.4f nats (%.3f bpc) %.2f st/s eta %.0fs"
                   % (step + 1, args.steps, run, vl, vl / math.log(2), (step + 1) / el, eta), flush=True)
             sd = {k: v.detach().cpu() for k, v in model.state_dict().items()}
-            torch.save(dict(state=sd, meta=meta, val=vl, step=step + 1), os.path.join(C.CKPT_DIR, "last.pt"))
+            torch.save(dict(state=sd, meta=meta, val=vl, step=step + 1), os.path.join(args.out_dir, "last.pt"))
             if vl < best:
                 best = vl
-                torch.save(dict(state=sd, meta=meta, val=vl, step=step + 1), os.path.join(C.CKPT_DIR, "best.pt"))
+                torch.save(dict(state=sd, meta=meta, val=vl, step=step + 1), os.path.join(args.out_dir, "best.pt"))
     print("TOTAL train time: %.1f s device=%s best val=%.4f" % (time.time() - t0, dev, best))
 
 

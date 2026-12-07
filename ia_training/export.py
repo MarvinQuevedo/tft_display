@@ -50,6 +50,8 @@ def cstr(s):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ckpt", default=C.CKPT_DIR + "/best.pt")
+    ap.add_argument("--out-dir", default=C.EXPORT_DIR)
+    ap.add_argument("--header", default=C.WEIGHTS_H)
     ap.add_argument("--name", default="quijote-gru")
     ap.add_argument("--val-chars", type=int, default=50000)
     a = ap.parse_args()
@@ -93,9 +95,10 @@ def main():
             d["bih%d" % l] = g("gru.bias_ih_l%d" % l)
     d["out_q"], d["out_rs"] = qrows(g("out.weight"), True)
     d["out_b"] = g("out.bias")
-    os.makedirs(C.EXPORT_DIR, exist_ok=True)
-    np.savez(C.MODEL_NPZ, **d)
-    print("guardado", C.MODEL_NPZ)
+    os.makedirs(a.out_dir, exist_ok=True)
+    npz = os.path.join(a.out_dir, "model_q.npz")
+    np.savez(npz, **d)
+    print("guardado", npz)
 
     # 5. loss float vs int8 en val
     n = a.val_chars
@@ -103,7 +106,7 @@ def main():
         lg, _ = m(torch.from_numpy(val[:n].astype(np.int64))[None])
     lg = lg[0].numpy()
     lf = float(np.mean([log_softmax_nll(lg[i], int(val[i + 1])) for i in range(n - 1)]))
-    rq = RefCharGru(C.MODEL_NPZ, quant=True)
+    rq = RefCharGru(npz, quant=True)
     t0 = time.time()
     tot = 0.0
     for i in range(n - 1):
@@ -189,10 +192,10 @@ static const tinyia::TiCharGruModel MODEL = {
        utf8, cp, cpu, "".join(arrays),
        qm("mw_emb_q", "mw_emb_s", "nullptr", V, 3 * H), ",\n".join(layers),
        qm("mw_out_q", "mw_out_rs", "mw_out_b", V, H))
-    os.makedirs(C.ESP_DIR, exist_ok=True)
-    open(C.WEIGHTS_H, "w").write(hdr)
+    os.makedirs(os.path.dirname(os.path.abspath(a.header)), exist_ok=True)
+    open(a.header, "w").write(hdr)
     print("=== resumen === V=%d H=%d L=%d  params(float,train)=%d  pesos int8=%d  floats=%d  bytes=%d  header=%d B"
-          % (V, H, L, m.n_params(), nw, nf, nbytes, os.path.getsize(C.WEIGHTS_H)))
+          % (V, H, L, m.n_params(), nw, nf, nbytes, os.path.getsize(a.header)))
 
 
 if __name__ == "__main__":

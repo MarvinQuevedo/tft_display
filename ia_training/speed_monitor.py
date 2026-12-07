@@ -24,6 +24,7 @@ import time
 import serial
 
 LOCK = "/tmp/esp32_upload.lock"
+LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "runs", "serial_live.log")   # todo lo que llega, con hora
 SPD = re.compile(r"\[spd\] up=(\d+)s infer=([\d.]+) gen=([\d.]+) typed=([\d.]+) buf=(\d+) heap=(\d+) tot=(\d+)(?: util=(\d+) turbo=(\d))?")
 
 DIM, BOLD, GREEN, CYAN, YELLOW, RED, RESET = "\033[2m", "\033[1m", "\033[32m", "\033[36m", "\033[33m", "\033[31m", "\033[0m"
@@ -52,6 +53,7 @@ def main():
     hist = []
     last_rst = 0.0
     ser = None
+    os.makedirs(os.path.dirname(LOG), exist_ok=True)
     print(f"{BOLD}Monitor de velocidad · ESP32 tiny-ia{RESET}  ({args.port}, Ctrl+C para salir)\n")
     while True:
         try:
@@ -70,6 +72,8 @@ def main():
             if not raw:
                 continue
             line = raw.decode("utf-8", "replace").rstrip()
+            with open(LOG, "a") as lf:
+                lf.write(f"{time.strftime('%H:%M:%S')} {line}\n")
             m = SPD.search(line)
             if m:
                 up, infer, gen, typed, buf, heap, tot, util, turbo = m.groups()
