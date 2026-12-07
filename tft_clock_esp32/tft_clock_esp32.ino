@@ -11,21 +11,13 @@
  *   - Clima: en cada cambio de ciudad, y tras fetch exitoso (cada 10 min)
  */
 
-#include <SPI.h>
-#include <Adafruit_GFX.h>
-#include <Adafruit_ST7789.h>
+#include <EspTftDisplay.h>   // pantalla ST7789V + pines (libraries/EspTftDisplay)
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 #include <time.h>
 #include "secrets.h"
-
-#define TFT_CS  16
-#define TFT_DC  17
-#define TFT_RST 21
-
-Adafruit_ST7789 tft = Adafruit_ST7789(TFT_CS, TFT_DC, TFT_RST);
 
 const uint32_t WEATHER_TTL      = 10UL * 60UL * 1000UL;
 const uint32_t WEATHER_RETRY_MS = 30UL * 1000UL;   // reintento si datos inválidos
@@ -508,11 +500,7 @@ void setup() {
     Serial.begin(115200);
     delay(50);
 
-    tft.init(240, 320, SPI_MODE3);
-    tft.setSPISpeed(20000000UL);
-    tft.setRotation(1);
-    tft.invertDisplay(false);
-    tft.fillScreen(ST77XX_BLACK);
+    tftBegin(TFT_LANDSCAPE);
 
     COL_TEXT   = ST77XX_WHITE;
     COL_DIM    = tft.color565(120,120,130);

@@ -10,6 +10,7 @@ Proyecto de aprendizaje con pantallas TFT en dos plataformas: Arduino Uno y ESP3
 tft_display/
 ├── tft_display_uno/        # Terminal Mini-BASIC en Arduino Uno + ILI9341
 ├── tft_display_esp32s/     # Sketches para ESP32 + ST7789V
+├── libraries/EspTftDisplay/ # Librería: pines + init del ST7789V para reusar en sketches ESP32
 ├── tft_diag/               # Herramientas de diagnóstico
 ├── tft_orientation_probe/  # Probe para detectar rotación correcta
 ├── serial_tools/           # send_program.py (helper Python para el Uno)
@@ -54,6 +55,8 @@ tft_display/
 - **Librería:** `Adafruit ST7735 and ST7789` → `Adafruit_ST7789.h`
 - **SPI:** **20 MHz** (cables cortos en protoboard, 3.3V)
 - **Voltaje:** 3.3V — NO conectar a 5V
+
+**Forma recomendada:** usar la librería `libraries/EspTftDisplay` → `#include <EspTftDisplay.h>` y `tftBegin(TFT_LANDSCAPE);` (ya hace todo lo de abajo). Compilar con `--library libraries/EspTftDisplay`.
 
 **Inicialización correcta ESP32:**
 ```cpp
