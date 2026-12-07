@@ -143,7 +143,10 @@ static inline uint16_t cellColor(int r, int c) {
     return kind[r][c] == KIND_PROMPT ? COL_PROMPT_TXT : kind[r][c] == KIND_HDR ? COL_DIM : COL_TEXT;
 }
 
+static bool oculto = false;   // modo pagina: el texto generado se arma en RAM y se muestra entero al final
+
 static void drawCell(int r, int c, bool cursor) {
+    if (oculto) return;
     cellCv.fillScreen(COL_BG);
     uint8_t ch = lines[r][c];
     if (ch) cellCv.drawChar(0, 0, ch, cellColor(r, c), COL_BG, TXT_SIZE);
@@ -172,7 +175,7 @@ static void newLine() {
     memmove(lines[0], lines[1], sizeof(lines) - sizeof(lines[0]));
     memmove(kind[0], kind[1], sizeof(kind) - sizeof(kind[0]));
     memset(lines[ROWS - 1], 0, COLS); memset(kind[ROWS - 1], 0, COLS);
-    for (int r = 0; r < ROWS; r++) drawRow(r);
+    if (!oculto) for (int r = 0; r < ROWS; r++) drawRow(r);
 }
 
 static inline bool isLetterId(uint8_t id) {
@@ -407,8 +410,14 @@ static bool fillWord() {
 
 // Modo pagina: cada parrafo en pantalla limpia (frase + resultado), pausa y el siguiente.
 static const bool     PAGE_MODE     = true;
-static const uint32_t PAGE_PAUSE_MS = 5000;
+static const uint32_t PAGE_PAUSE_MS = 2000;
 static uint16_t       parChars      = 0;    // letras generadas en el parrafo actual
+static uint32_t       genDesde      = 0;    // cuando empezo a llegar el texto generado
+
+static void mostrarTodo() {   // fin del parrafo: enviar la pagina completa de una vez
+    oculto = false;
+    for (int r = 0; r < ROWS; r++) drawRow(r);
+}
 
 static void clearBody() {
     memset(lines, 0, sizeof(lines)); memset(kind, 0, sizeof(kind));
@@ -456,6 +465,12 @@ static void typeStep(uint32_t now) {
         if (wLen > 0 && isName(wIds, wLen)) capNext = true;
     }
     if (wPos < wLen) {
+        if (PAGE_MODE && !wPrompt[wPos] && !oculto && parChars == 0) {   // termino la frase: a generar
+            int16_t y = BODY_Y + (curRow + (curCol > 0 ? 1 : 0)) * LINE_H;
+            tft.setTextSize(TXT_SIZE); tft.setTextColor(COL_DIM, COL_BG);
+            tft.setCursor(BODY_X, y + 1); tft.print("generando...");
+            oculto = true; genDesde = millis();
+        }
         putId(wIds[wPos], wPrompt[wPos]);
         totTyped++;
         if (!wPrompt[wPos]) parChars++;
@@ -478,9 +493,11 @@ static void typeStep(uint32_t now) {
         capNext = true;
         if (PAGE_MODE) {           // pie: cuantas letras; luego pausa para leer
             char b[COLS + 1];
-            snprintf(b, sizeof(b), "%c%c %u letras %c siguiente en %lus %c%c", 0xC4, 0xC4, parChars, 0xFA,
-                     (unsigned long)(PAGE_PAUSE_MS / 1000), 0xC4, 0xC4);
+            float seg = (millis() - genDesde) / 1000.0f;
+            snprintf(b, sizeof(b), "%c%c %u letras en %.1f s %c siguiente en %lus %c%c", 0xC4, 0xC4, parChars, seg,
+                     0xFA, (unsigned long)(PAGE_PAUSE_MS / 1000), 0xC4, 0xC4);
             for (const char* p = b; *p; p++) putRaw((uint8_t)*p, KIND_HDR);
+            mostrarTodo();
         }
         drawBar();
         nextAt = now + (PAGE_MODE ? PAGE_PAUSE_MS : turbo ? 300 : PAUSE_PARAGRAPH_MS);
@@ -488,6 +505,7 @@ static void typeStep(uint32_t now) {
         drawParaHeader(wEv);
         nextAt = now + (turbo ? 0 : 250);
     } else if (wDelim == EV_RESET) {
+        if (oculto) mostrarTodo();
         if (curCol > 0) newLine();
         newLine();
         capNext = true;
