@@ -44,6 +44,10 @@ args=(compile --fqbn "${FQBN:-esp32:esp32:esp32}" "${libs[@]}"
       --build-property "compiler.cpp.extra_flags=$flags"
       --build-property "compiler.c.extra_flags=$flags")
 
+if [[ -f "$sketch/partitions.csv" ]]; then          # el sketch trae su propio reparto de la memoria: el límite es el de su app0
+    args+=(--build-property "upload.maximum_size=$(( $(awk -F, '$1 ~ /^app0/ {gsub(/ /, "", $5); print $5}' "$sketch/partitions.csv") ))")
+fi
+
 if [[ "${1:-}" == "--upload" ]]; then
     port="${PORT:-$(ls /dev/ttyUSB* /dev/cu.usbserial-* 2>/dev/null | head -1)}"
     [[ -z "$port" ]] && { echo "no encuentro el puerto; usa PORT=/dev/..."; exit 1; }

@@ -111,7 +111,7 @@ Placa ya armada (serigrafía `ESP32-024`, CH340C, USB-C). Se compila con `./plac
 
 ### Monitor de sesiones de Claude (CYD)
 
-`monitor_claude/` (servidor en la PC, ver su README) + `monitor_claude_esp32/` (UI táctil) + `mascota_vizsla/` (Tsuki, la vizsla del collar morado, en SVG). Compilar con `FQBN=esp32:esp32:esp32:PartitionScheme=huge_app`.
+`monitor_claude/` (servidor en la PC, ver su README) + `monitor_claude_esp32/` (UI táctil) + `mascota_vizsla/` (Tsuki, la vizsla del collar morado, en SVG). Se compila con `./placa.sh cyd024 monitor_claude_esp32 --upload`: trae su propio `partitions.csv` (casi 4 MB para el programa, sin zona de archivos), no hace falta `PartitionScheme`.
 
 - **Probar sin subir:** `monitor_claude_pc/correr.sh` compila el mismo `.ino` para Linux (SDL2). `serial_tools/pantalla.py` manda órdenes y captura la pantalla de la placa, de la PC (`--pc`) o de ambas (`--ambas`, con % de diferencia).
 - Las funciones de dibujo corren una vez por franja: usar `tc` (hora del cuadro), nunca `millis()`, o la animación sale partida.
@@ -120,6 +120,7 @@ Placa ya armada (serigrafía `ESP32-024`, CH340C, USB-C). Se compila con `./plac
 - **El táctil y la pantalla comparten SPI:** no leer el táctil hasta que todas las franjas hayan salido, o la placa se reinicia.
 - `libraries/EspLienzo`: dibujo por franjas de 24 renglones con suavizado; el núcleo 1 dibuja, el 0 envía, y las franjas iguales no se reenvían. No guarda la pantalla completa en RAM.
 - La red va en su tarea del núcleo 0; la UI trabaja con una copia de los datos protegida con mutex.
+- Estados, duraciones y órdenes de prueba (`E x n`, `K n`): `monitor_claude/README.md`. Las 5 animaciones por estado están en `mascota_vizsla/variantes.py`.
 - `tsuki.h` y `letras.h` son generados (`mascota_vizsla/hacer_sprites.sh`). Certificados y token viven en `~/.config/monitor-claude/`, nunca en el repo.
 
 ---

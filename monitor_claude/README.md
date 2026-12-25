@@ -9,7 +9,7 @@ Un servidor en la PC (`servidor.py`) lee las sesiones de Claude Code y las manda
 monitor_claude/preparar.sh <IP de la PC>      # CA propia, certificado y token en ~/.config/monitor-claude/
 python3 -I monitor_claude/instalar.py         # hooks y statusLine en ~/.claude/settings.json (--quitar para deshacer)
 monitor_claude/secretos_placa.sh              # monitor_claude_esp32/secrets.h: WiFi del reloj, IP, token y CA
-FQBN=esp32:esp32:esp32:PartitionScheme=huge_app ./placa.sh cyd024 monitor_claude_esp32 --upload
+./placa.sh cyd024 monitor_claude_esp32 --upload
 ```
 
 - El puerto 8443/tcp debe estar abierto en la red local. El servicio de usuario es `monitor-claude` (systemd).
