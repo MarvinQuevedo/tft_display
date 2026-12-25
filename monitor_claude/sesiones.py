@@ -165,7 +165,9 @@ def _accion(b):
         return "Tiene un plan para aprobar"
     if n == "AskUserQuestion":
         return _preguntas(i).replace("\n", " ") or "Te hizo una pregunta"
-    return str(i.get("description") or "") or "Usa " + n.split("__")[-1]
+    if n.endswith("wrap_up"):
+        return "Resume lo que hizo"
+    return str(i.get("description") or "") or "Usa " + n.split("__")[-1].replace("_", " ")
 
 
 def _modelo(m):

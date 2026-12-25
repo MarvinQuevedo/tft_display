@@ -7,7 +7,7 @@
  * Núcleo 1: dibujo y táctil. Núcleo 0: WiFi + WebSocket seguro (red.h) y envío a la pantalla (EspLienzo).
  * Serie 115200, una orden por línea (serial_tools/pantalla.py las manda y guarda capturas):
  * Versión final, sin nada de esto: FINAL=1 delante de ./placa.sh
- *   P n baja hasta la imagen n del chat · I información · C captura · V n abre la vista n · T x y toca · D x0 y0 x1 y1 ms arrastra · A t|p|f aviso de prueba · S k suena k
+ *   P n baja hasta la imagen n del chat · I información · C captura · O id abre esa sesión · E q la principal finge ese estado (E solo: normal) · V n abre la vista n · T x y toca · D x0 y0 x1 y1 ms arrastra · A t|p|f aviso de prueba · S k suena k
  */
 #include <vector>
 #define LIENZO_BUFERES 2       // el resto de la RAM es para TLS, el chat y las miniaturas
@@ -43,7 +43,9 @@ static int panelAj = 0, luz = 0;
 
 static bool masOp = false;                          // menú de más opciones abierto en la sesión
 static bool sinCab = false; static float cabY = 0;   // al leer un chat la cabecera se esconde; cabY: cuántos píxeles subió
-static void ir(Vista v) { masOp = false; sinCab = false; cabY = 0; vista = v; tVista = millis(); sucio = true; }
+static Vista raiz = REPOSO;                         // de qué pantalla se partió: al responder desde la principal se vuelve a ella
+static uint32_t tCasa = 0;                          // cuándo se respondió, si hay que volver
+static void ir(Vista v) { if (v == REPOSO || v == LISTA || v == CUOTA || v == PLACA) raiz = v; masOp = false; sinCab = false; cabY = 0; vista = v; tVista = millis(); sucio = true; }
 static const Sesion* buscar(const char* id) { for (int i = 0; i < d.n; i++) if (!strcmp(d.s[i].id, id)) return &d.s[i]; return nullptr; }
 static int cuenta(const char* e) { int n = 0; for (int i = 0; i < d.n; i++) n += strchr(e, d.s[i].estado) != nullptr; return n; }
 
@@ -171,29 +173,67 @@ static void pCarga() {                                             // al arranca
     static const char* A[3] = {"No encuentro la red", "¿Está encendida la PC?", "Esperando los datos"};
     if (tc - tVista > 12000) letra(F13, 14, 212, A[min<int>(d.paso, 2)], BLANCO, 134);
 }
+// ── pantalla principal: Tsuki, sentada sobre la sesión, cuenta en un globo lo que hace Claude
+static char fingir = 0;                             // solo para probar por serie: estado que muestra la principal
+static const int YP0 = 178;                         // donde empieza la sesión
+// Qué sesión va: la que pide permiso o falló; si no, las que trabajan (se turnan cada 6 s); luego una terminada; al final la más reciente
+static int sesionPrincipal(int& nw, int& k) {
+    int w[16], t = -1, u = -1; nw = k = 0;
+    for (int i = 0; i < d.n; i++) if (d.s[i].estado == 'p') return i;
+    for (int i = 0; i < d.n; i++) {
+        char e = d.s[i].estado; if (e == 'f') return i;
+        if (e == 'w') w[nw++] = i; else if (e == 't' && t < 0) t = i;
+        if (u < 0 || d.s[i].desde > d.s[u].desde) u = i;
+    }
+    if (nw) { k = tc / 6000 % nw; return w[k]; }
+    return t >= 0 ? t : u;
+}
+static void globo(int x, int y, int w, const String& t) {       // hasta tres renglones; el pico apunta a la derecha
+    static String de, v; static std::vector<Renglon> l;
+    if (t != de) {
+        de = v = t; for (size_t i = 0; i < v.length(); i++) if (v[i] == '\n') v[i] = ' '; partir(F16, v, w - 18, l);
+        while (l.size() > 3) { int n = l[2].o + l[2].n - 4; while (n > 0 && ((v[n] & 0xC0) == 0x80 || v[n - 1] == ' ')) n--; v = v.substring(0, n) + "..."; partir(F16, v, w - 18, l); }
+    }
+    int h = 15 + 18 * max<int>(1, l.size()); const int R = 9;
+    for (int i = 0; i < 4; i++) circulo(i & 1 ? x + w - R : x + R, (i & 2 ? y + h - R : y + R) - .5f, R, BLANCO);
+    rect(x + R, y, w - 2 * R, h, BLANCO); rect(x, y + R, w, h - 2 * R, BLANCO);
+    for (int j = max(fy, y + 12), f = min(fy + FH, y + 26); j < f; j++) { int q = j - y - 12; tramo(x + w - 1, x + w + (q < 5 ? q * 2.4f : (14 - q) * 1.33f), j, BLANCO); }
+    for (size_t i = 0; i < l.size(); i++) letraR(F16, x + 9, y + 22 + i * 18, v, l[i], TINTA);
+}
 static void pReposo() {
     static const char* DIA[] = {"Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"};
     static const char* MES[] = {"enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"};
-    char b[48], h[8]; time_t t = time(nullptr); tm x; localtime_r(&t, &x);
-    horaTexto(h, 8, "%H:%M", t);
-    const Aviso* p = cola.empty() ? nullptr : &cola[0];
-    if (p) {                                                       // recordatorio: hay un aviso sin atender
-        uint16_t f, c; coloresAviso(p->tipo, f, c); fondo(f);
-        letra(F88, 12, 108, h, c); tsuki(p->tipo == 't' ? 'p' : p->tipo, 264, 74, 48, f);
-        snprintf(b, sizeof b, !strcmp(hace(p->hora), "ahora") ? "Te espera" : "Te espera hace %s", hace(p->hora)); letra(F36, 14, 180, b, c, 296);
-        letra(F18, 14, 212, p->titulo, c, 296);
-        return;
-    }
-    fondo(FONDO);
-    snprintf(b, sizeof b, "%s %d de %s", DIA[x.tm_wday], x.tm_mday, MES[x.tm_mon]); letra(F16, 14, 28, b, TENUE);
-    letra(F88, 12, 122, h, BLANCO);
-    tsuki(cuenta("w") ? 'w' : 'q', 264, 90, 48, FONDO);
-    struct { int n; const char* t; uint16_t f, c; } K[3] = {{cuenta("ptf"), cuenta("ptf") == 1 ? "te espera" : "te esperan", ACENTO, ATINTA}, {cuenta("w"), "trabajando", AZUL, BLANCO}, {d.h5, "cuota 5 h", GRISO, BLANCO}};
-    for (int i = 0; i < 3; i++) {
-        int X = 14 + i * 100; rect(X, 164, 92, 62, K[i].f);
-        if (i < 2) snprintf(b, 8, "%d", K[i].n); else if (K[i].n < 0) strcpy(b, "-"); else snprintf(b, 8, "%d%%", K[i].n);
-        letra(F36, X + 9, 198, b, K[i].c); letra(F16, X + 9, 217, K[i].t, K[i].c);
-    }
+    char b[120], h[8]; time_t t = time(nullptr); tm x; localtime_r(&t, &x); horaTexto(h, 8, "%H:%M", t);
+    int nw, k, i = sesionPrincipal(nw, k); const Aviso* p = cola.empty() ? nullptr : &cola[0]; const Sesion* s = i < 0 ? nullptr : &d.s[i];
+    char e = p ? p->tipo : !d.conectado || !s ? 'q' : s->estado; if (fingir) e = fingir; if (!strchr("ptfw", e)) e = 'q';
+    uint16_t f = FONDO, c = BLANCO, c2 = TENUE; if (strchr("ptf", e)) { coloresAviso(e, f, c); c2 = c; }
+    fondo(f); int cx = e == 't' ? 240 : e == 'q' ? 233 : 236; circulo(cx, 98, 80, halo(e));
+    snprintf(b, sizeof b, "%s %d de %s", DIA[x.tm_wday], x.tm_mday, MES[x.tm_mon]); letra(F13, 12, 20, b, c2); letra(F60, 10, 74, h, c);
+    const Sprite& g = cuerpo(e, true); sprite(g, cuadro(e), cx - g.w / 2, 180 - g.h);
+    // el globo
+    const char* m = p ? p->texto.c_str() : !s ? "" : strchr("wp", e) ? s->accion : s->ultimo; String q;
+    if (!d.conectado && !p) q = d.wifi ? "No encuentro la PC" : "No encuentro el WiFi";
+    else if (e == 'q') q = "Todo tranquilo por aquí"; else if (e == 'w') q = m[0] ? m : "Pensando";
+    else if (e == 'p') q = m[0] ? m : "Necesita tu permiso"; else { q = e == 't' ? "¡Terminó! " : "Falló. "; q += m; }
+    globo(10, 86, 138, q);
+    // la cuenta y la cuota
+    int n = cuenta("ptf"), o = 0; b[0] = 0; nw = cuenta("w");
+    if (n) o += snprintf(b + o, sizeof b - o, n == 1 ? "%d te espera" : "%d te esperan", n);
+    if (nw && (n || nw > 1)) o += snprintf(b + o, sizeof b - o, "%s%d trabajando", o ? ", " : "", nw);
+    if (d.h5 >= 0 && !(n && nw)) snprintf(b + o, sizeof b - o, "%scuota %d%%", o ? ", " : "", d.h5);
+    letra(F13, 12, 172, b, c2);
+    // la sesión
+    uint16_t pf = e == 'w' ? AZUL : e == 'q' ? GRISO : FONDO; bool turnos = e == 'w' && nw > 1;
+    rect(0, YP0, 320, 240 - YP0, toca(0, YP0, 320, 240 - YP0) ? mezcla(pf, BLANCO, 6) : pf);
+    if (!p && !s) { letra(F18, 12, 214, "No hay sesiones recientes", BLANCO); return; }
+    letra(F18, 12, 204, p ? p->titulo : s->titulo, BLANCO, turnos ? 280 - nw * 12 : 296);
+    if (turnos) for (int j = 0; j < nw; j++) circulo(309 - (nw - 1 - j) * 12, 198, 3.5f, j == k ? BLANCO : mezcla(AZUL, BLANCO, 13));
+    const char* a = hace(p ? p->hora : s->desde); bool ya = !strcmp(a, "ahora");
+    if (e == 'w') { o = ya ? snprintf(b, sizeof b, "Acaba de empezar") : snprintf(b, sizeof b, "Lleva %s", a); if (s->pct) snprintf(b + o, sizeof b - o, ", contexto %d%%", s->pct); }
+    else if (e == 'q') snprintf(b, sizeof b, ya ? "La última, ahora" : "La última, hace %s", a);
+    else if (ya) strcpy(b, e == 't' ? "Acaba de terminar" : e == 'p' ? "Acaba de detenerse" : "Acaba de fallar");
+    else snprintf(b, sizeof b, e == 't' ? "Te espera hace %s" : e == 'p' ? "Detenida hace %s" : "Falló hace %s", a);
+    letra(F16, 12, 227, b, e == 'w' ? BLANCO : TENUE);
 }
 static const int FILA = 42;                         // caben 4 justas
 static void pLista() {
@@ -646,6 +686,7 @@ static void sincronizar() {
 
 static void consultar(int a) {
     char k[4]; snprintf(k, 4, "%d", a); enviar("rap", sel, k); tRap = tVerde = millis(); masOp = false; sonar('e');
+    if (a != 6 && raiz == REPOSO) tCasa = millis();
     if (a == 6 || !a) tResponder = millis();        // la pregunta que llegue se abre sola
 }
 static void tocar(int x, int y) {
@@ -656,7 +697,7 @@ static void tocar(int x, int y) {
         if (y < HD) { ir(REPOSO); return; }
     }
     switch (vista) {
-        case REPOSO: if (!cola.empty()) { ir(AVISO); } else ir(d.datos ? LISTA : CARGA); break;
+        case REPOSO: { int n, k, i = sesionPrincipal(n, k); if (!cola.empty()) ir(AVISO); else if (y >= YP0 && i >= 0) abrir(d.s[i].id); else ir(d.datos ? LISTA : CARGA); break; }
         case LISTA: { int i = (y - HD + (int)rLista.y) / FILA; if (i < d.n) abrir(d.s[i].id); break; }
         case SESION:
             if (y < HD && cabY > 0) sinCab = false;
@@ -678,7 +719,7 @@ static void tocar(int x, int y) {
         case PREGUNTA: {
             const Pregunta* p = preguntaDe(sel); if (y < HD) { ir(x < 250 ? LISTA : SESION); break; } if (!p || pregEnviada) break;
             int y0, a; geoPregunta(*p, y0, a); int i = (y - y0) / a;
-            if (y >= 202) { if (marcas) { char k[24]; snprintf(k, sizeof k, "%d|%d|%d", p->n, p->i, marcas); enviar("resp", sel, k); pregEnviada = true; tVerde = millis(); if (p->tj) tRap = tResponder = millis(); sonar('e'); } }
+            if (y >= 202) { if (marcas) { char k[24]; snprintf(k, sizeof k, "%d|%d|%d", p->n, p->i, marcas); enviar("resp", sel, k); pregEnviada = true; tVerde = millis(); if (raiz == REPOSO) tCasa = millis(); if (p->tj) tRap = tResponder = millis(); sonar('e'); } }
             else if (y >= y0 && i < p->nop) marcas = p->multi ? marcas ^ (1 << i) : 1 << i;
             break; }
         case IMAGEN:
@@ -777,6 +818,8 @@ static void orden(char* l) {
     switch (l[0]) {
         case 'I': traza("[info] vista %d, %d sesiones, wifi %d, servidor %d, cuota %d, avisos %d, chat %d msj %d px y=%d, lista y=%d, RAM %u, bloque %u\n", vista, d.n, d.wifi, d.conectado, d.h5, (int)cola.size(), (int)chat.size(), rChat.alto, (int)rChat.y, (int)rLista.y, (unsigned)ramLibre(), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)); break;
         case 'C': capturar = true; break;
+        case 'O': for (int i = 0; i < d.n; i++) if (strlen(l) > 9 && !strncmp(d.s[i].id, l + 2, strlen(l + 2))) { abrir(d.s[i].id, false); tToque = millis(); break; } break;
+        case 'E': fingir = l[1] == ' ' ? l[2] : 0; break;
         case 'V': if ((a == DESTELLO || a == AVISO) && cola.empty()) break; if ((a == SESION || a == DATOS || a == PREGUNTA) && d.n) { abrir(d.s[min(b, d.n - 1)].id, false); }   /* una prueba no la marca como leída */ ir((Vista)constrain(a, 0, ANIMA)); tToque = millis(); break;
         case 'P': { int y = chatMas ? 24 : 4, n = 0; rChat.y = 0; for (auto& q : chat) { if (!q.m.im.empty() && n++ == a) { rChat.y = constrain(yIm(q, y) - 60.f, 0.f, rChat.tope()); traza("[imagen] %d,%d de %dx%d, %d en RAM\n", 6, YC + yIm(q, y) - (int)rChat.y, q.m.im[0].w, q.m.im[0].h, (int)minis.size()); } y += q.alto; } sucio = true; break; }
         case 'S': tocarSon(l[2], timbre, volumen ? volumen : 1); break;
@@ -825,6 +868,11 @@ void loop() {
     if (tResponder && millis() - tResponder > 90000) tResponder = 0;
     if (vista == PREGUNTA && !preguntaDe(sel)) ir(buscar(sel) ? SESION : LISTA);      // ya se contestó, aquí o en la PC
     if (vista == SESION) { int v = 240 - YC - altoBarra(); if (v != rChat.ver) { bool ab = rChat.y >= rChat.tope() - 4; rChat.ver = v; if (ab) rChat.y = rChat.tope(); sucio = true; } }
+    if (tCasa && millis() - tCasa > 1600) {         // ya se vio "Enviado"; si tocó algo más o queda otra pregunta, se queda
+        bool otra = vista == PREGUNTA && preguntaDe(sel) && !pregEnviada;
+        if ((vista == SESION || vista == PREGUNTA) && !otra && !dedo.abajo && (int32_t)(tToque - tCasa) < 400) ir(REPOSO);
+        tCasa = 0;
+    }
     if (tRap && buscar(sel) && buscar(sel)->estado == 'w' && millis() - tRap > 1500) tRap = 0;
     if (vista == IMAGEN && esVideo(foto) && fLista && !vQuieto) tToque = millis();      // viendo un video no se duerme
     Rollo* r = rollo(); bool mueve = r && r->paso(t0 - ta, !dedo.abajo); ta = t0;
@@ -839,7 +887,7 @@ void loop() {
     if (vista == DESTELLO && t0 - tVista > 3200) ir(AVISO);
     if (vista == AVISO && t0 - tVista > 45000) ir(REPOSO);
     if (franja && t0 - tFranja > 12000) { franja = false; sucio = true; }
-    if (strchr("\x02\x03\x04\x05\x06\x0a\x0b\x0c", vista) && vista && millis() - max(tToque, tVista) > (vista == SESION || vista == IMAGEN || vista == PREGUNTA ? 180000u : 60000u)) ir(REPOSO);
+    if (strchr("\x02\x03\x04\x05\x06\x0a\x0b\x0c", vista) && vista && millis() - max(tToque, tVista) > (vista == SESION || vista == IMAGEN || vista == PREGUNTA ? 180000u : vista == LISTA || vista == CUOTA || vista == PLACA ? 30000u : 60000u)) ir(REPOSO);
     // solo se dibuja si algo cambió; las animaciones marcan su propio ritmo
     bool trabaja = (vista == LISTA && cuenta("w")) || ((vista == SESION || vista == DATOS) && buscar(sel) && buscar(sel)->estado == 'w');
     uint32_t cada = mueve || vista == DESTELLO || vista == CARGA || (franja && t0 - tFranja < 400) ? 0 : vista == REPOSO || vista == AVISO || vista == ANIMA || !d.conectado || (vista == SESION && !chatListo) || (vista == IMAGEN && !fLista) ? 33 : miniPide[0] && vista == SESION ? 80 : trabaja ? 66 : 500;

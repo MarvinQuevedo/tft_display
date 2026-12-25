@@ -12,7 +12,7 @@ LATIN = "".join(chr(c) for c in [*range(32, 127), *range(161, 256)])
 f = ["// Generado por generar_datos.py: Barlow Semi Condensed (OFL), 4 bits por pixel.", "#pragma once", "#include <Arduino.h>",
      "struct Glifo { uint32_t o; uint8_t w, h; int8_t x, y; uint8_t av; };",
      "struct Fuente { const Glifo* g; const uint8_t* a; uint8_t alto; const char* solo; };   // solo: si no es Latin-1 completa"]
-for nombre, peso, tam, letras in (("F13", "Medium", 13, LATIN), ("F16", "SemiBold", 16, LATIN), ("F18", "Bold", 18, LATIN), ("F20", "SemiBold", 20, LATIN), ("F24", "SemiBold", 24, LATIN), ("F36", "Bold", 36, LATIN), ("F88", "Bold", 88, "0123456789:")):
+for nombre, peso, tam, letras in (("F13", "Medium", 13, LATIN), ("F16", "SemiBold", 16, LATIN), ("F18", "Bold", 18, LATIN), ("F20", "SemiBold", 20, LATIN), ("F24", "SemiBold", 24, LATIN), ("F36", "Bold", 36, LATIN), ("F60", "Bold", 60, "0123456789:")):
     tt = ImageFont.truetype(f"{FUENTES}/BarlowSemiCondensed-{peso}.ttf", tam); datos = []; gs = []
     for c in letras:
         x0, y0, x1, y1 = tt.getbbox(c, anchor="ls"); w, h = max(0, x1 - x0), max(0, y1 - y0); o = len(datos)
@@ -99,6 +99,8 @@ def emitir(nombre, cuadros):
 for n in ("trabaja", "termino", "permiso", "fallo", "calma"):
     cs = anclar(celdas(n, 6), n == "termino"); b = caja(cs); cs = [c.crop(b) for c in cs]; w, h = cs[0].size
     for suf, mw, mh in (("", 104, 98), ("_G", 230, 172)):
+        if suf and n == "calma":
+            mw = 172                              # dormida, más chica: junto al reloj de la pantalla principal
         k = min(mw / w, mh / h); tam = (max(1, round(w * k)), max(1, round(h * k)))
         emitir(n.upper() + suf, [escalar(c, tam) for c in cs])
 cs = celdas("cara", 5); b = caja(cs); k = min(38 / (b[2] - b[0]), 38 / (b[3] - b[1]))
