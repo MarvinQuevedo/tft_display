@@ -83,6 +83,30 @@ La librería `Adafruit_ST7789` envía `INVON` por defecto en `init()`. Este pane
 
 Verificado con sketch `tft_color_cal/`.
 
+### CYD 2.4" de Temu: ESP32-2432S024R ("Cheap Yellow Display")
+
+Placa ya armada (serigrafía `ESP32-024`, CH340C, USB-C). Se compila con `./placa.sh cyd024 <sketch> [--upload]`; `./placa.sh proto ...` es la protoboard de arriba.
+
+| Periférico | Pines |
+|------------|-------|
+| Pantalla 320×240 nativa (ILI9342, **RGB**) | SCK 14, MOSI 13, MISO 12, CS 15, DC 2, RST = EN, backlight 27 (alto = encendido) |
+| Táctil XPT2046 (resistivo) | mismo bus que la pantalla, CS 33, IRQ 36 |
+| LED RGB (activo en BAJO) | R 4, **G 17, B 16** |
+| LDR | 34 (más bajo = más luz) |
+| Bocina (LTK8002D) | 26 |
+| microSD | SCK 18, MOSI 23, MISO 19, CS 5 |
+| Conectores | CN1: 3V3/IO21/IO22/GND (I2C) · P3: IO21/IO22/IO35/GND |
+
+- **Motor:** en la CYD `EspTftDisplay` usa **TFT_eSPI** configurada con banderas `-D...` desde `placa.sh` (`USER_SETUP_LOADED`): no se edita nada dentro de la librería. La protoboard sigue con Adafruit_ST7789. `EspTft` agrega `drawRGBBitmap` y `cp437` para que los sketches no cambien; incluye `Adafruit_GFX.h` para `GFXcanvas16`.
+- **⚠️ El panel es nativamente HORIZONTAL y RGB:** hay que usar `ILI9342_DRIVER` (320×240) y `TFT_RGB_ORDER=TFT_RGB`. El `User_Setup.h` del demo publicado dice `ILI9341_DRIVER` 240×320 BGR, pero es de otro lote: con eso la imagen sale recortada a 240×240, girada y con rojo/azul cambiados. Comprobado con `cyd_probe` → `barrido` (prueba los 8 valores de MADCTL): `0x80` = horizontal derecho.
+- **Rotaciones en la CYD:** `TFT_LANDSCAPE` = 2 (USB a la derecha), `TFT_PORTRAIT` = 3 (USB abajo); 0 y 1 son las mismas de cabeza. Usar siempre los nombres, no los números.
+- **Táctil:** `tftTouch(x, y)` devuelve coordenadas de pantalla. TFT_eSPI **no** adapta la calibración al rotar: la librería guarda una calibración referida a la rotación 0 y calcula la de cada rotación (cada giro de 90° intercambia ejes e invierte uno). Se calibra con `cyd_probe` → `calibrar` (5 cruces, mínimos cuadrados; error ~2-4 px) y queda en NVS (`esptft/cal0`), compartida por todos los sketches. La de fábrica no sirve para este panel. Calibración medida en rot 2: `{179, 3505, 242, 3638, 0}`.
+- **No se puede leer el ID** del controlador por SPI (0xD3 da 000000): normal en esta placa, no significa que falle.
+- **microSD:** debe estar en **FAT32** (las de 64 GB vienen en exFAT y no montan). `cyd_formatear_sd` la diagnostica y formatea desde la placa. Como TFT_eSPI ocupa el periférico SPI3, la SD va en **SPI2** (`SPI2_HOST`).
+- **Firmware de fábrica** (demo LVGL): respaldado en `firmware_fabrica/cyd024_fabrica_4MB.bin` (no se commitea por `*.bin`). Restaurar: `uvx esptool --port /dev/ttyUSB0 write-flash 0 firmware_fabrica/cyd024_fabrica_4MB.bin`.
+- **Control por serie:** `uvx --from pyserial python -I serial_tools/placa_cmd.py --reset info sensores` manda comandos y espera el `OK`. `cyd_probe` acepta `ayuda`, `sensores`, `wifi`, `tactil`, `rot`, `vista`, `calibrar`, `barrido`, `madctl XX`, `led`, `beep`.
+- **Linux:** el puerto es `/dev/ttyUSB0` (grupo `uucp`); `arduino-cli` en `~/.local/bin`.
+
 ---
 
 ## Errores críticos conocidos

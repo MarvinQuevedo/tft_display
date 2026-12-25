@@ -45,3 +45,17 @@ Para usarla desde el Arduino IDE o desde cualquier carpeta, enlázala a la carpe
 ```bash
 ln -s "$PWD/libraries/EspTftDisplay" ~/Documents/Arduino/libraries/EspTftDisplay
 ```
+
+## Segunda placa: CYD 2.4" (ESP32-2432S024R)
+
+La misma librería funciona con la "Cheap Yellow Display" de 2.4". Se elige al compilar:
+
+```bash
+./placa.sh cyd024 mi_sketch --upload    # CYD (por dentro TFT_eSPI, panel 320x240 ILI9342 RGB)
+./placa.sh proto  mi_sketch --upload    # protoboard ST7789V (Adafruit), como siempre
+```
+
+- Usa `TFT_LANDSCAPE` / `TFT_PORTRAIT` en vez de números: en la CYD son las rotaciones 2 y 3.
+- `tftTouch(x, y)` lee el táctil ya calibrado (en la protoboard devuelve `false`).
+- La calibración se hace con el sketch `cyd_probe` (comando `calibrar`) y queda guardada en la placa.
+- Pines de los demás periféricos: `CYD_LED_R/G/B`, `CYD_LDR`, `CYD_SPEAKER`, `CYD_SD_CS`, `CYD_BOOT_BTN`.
