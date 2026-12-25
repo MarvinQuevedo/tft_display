@@ -107,6 +107,20 @@ Placa ya armada (serigrafía `ESP32-024`, CH340C, USB-C). Se compila con `./plac
 - **Control por serie:** `uvx --from pyserial python -I serial_tools/placa_cmd.py --reset info sensores` manda comandos y espera el `OK`. `cyd_probe` acepta `ayuda`, `sensores`, `wifi`, `tactil`, `rot`, `vista`, `calibrar`, `barrido`, `madctl XX`, `led`, `beep`.
 - **Linux:** el puerto es `/dev/ttyUSB0` (grupo `uucp`); `arduino-cli` en `~/.local/bin`.
 
+- **Colores pálidos:** `tftPanel(0..3)` cambia la configuración de voltajes y gamma del panel y `tftSavePanel(n)` la guarda en NVS (`esptft/panel`) para todos los sketches.
+
+### Monitor de sesiones de Claude (CYD)
+
+`monitor_claude/` (servidor en la PC, ver su README) + `monitor_claude_esp32/` (UI táctil) + `mascota_vizsla/` (Tsuki, la vizsla del collar morado, en SVG). Compilar con `FQBN=esp32:esp32:esp32:PartitionScheme=huge_app`.
+
+- **Probar sin subir:** `monitor_claude_pc/correr.sh` compila el mismo `.ino` para Linux (SDL2). `serial_tools/pantalla.py` manda órdenes y captura la pantalla de la placa, de la PC (`--pc`) o de ambas (`--ambas`, con % de diferencia).
+- Las funciones de dibujo corren una vez por franja: usar `tc` (hora del cuadro), nunca `millis()`, o la animación sale partida.
+- **RAM en la CYD:** `ESP.getFreeHeap()` cuenta memoria que no sirve para datos; medir con `heap_caps_get_free_size(MALLOC_CAP_8BIT)` (`ramLibre()`).
+- **El táctil y la pantalla comparten SPI:** no leer el táctil hasta que todas las franjas hayan salido, o la placa se reinicia.
+- `libraries/EspLienzo`: dibujo por franjas de 24 renglones con suavizado; el núcleo 1 dibuja, el 0 envía, y las franjas iguales no se reenvían. No guarda la pantalla completa en RAM.
+- La red va en su tarea del núcleo 0; la UI trabaja con una copia de los datos protegida con mutex.
+- `tsuki.h` y `letras.h` son generados (`mascota_vizsla/hacer_sprites.sh`). Certificados y token viven en `~/.config/monitor-claude/`, nunca en el repo.
+
 ---
 
 ## Errores críticos conocidos

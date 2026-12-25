@@ -33,7 +33,9 @@ esac
 flags="$flags ${EXTRA_FLAGS:-}"
 
 libs=(--library libraries/EspTftDisplay)
-[[ -d libraries/EspTinyIA ]] && grep -qs "EspTinyIA" "$sketch"/*.ino && libs+=(--library libraries/EspTinyIA)
+for l in EspTinyIA EspLienzo; do
+    if grep -qs "$l" "$sketch"/*.ino; then libs+=(--library "libraries/$l"); fi
+done
 
 args=(compile --fqbn "${FQBN:-esp32:esp32:esp32}" "${libs[@]}"
       --build-path "build/$placa/$sketch"

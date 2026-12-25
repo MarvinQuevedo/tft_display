@@ -120,6 +120,15 @@ void tftBacklight(bool on);
 // Táctil: true si se está tocando; x,y en coordenadas de pantalla (ya con la rotación).
 // En la placa PROTO siempre devuelve false.
 bool tftTouch(uint16_t &x, uint16_t &y);
+// Lectura de menos de 1 ms para arrastrar; `sostenido` = ya había un dedo en la lectura anterior
+bool tftTouchRapido(uint16_t &x, uint16_t &y, bool sostenido);
+
+// Voltajes y curva de color del panel (en la placa PROTO no hacen nada)
+void tftPanel(uint8_t n);                    // ajuste de contraste 0..TFT_PANELES-1 (0 = el de TFT_eSPI)
+void tftSavePanel(uint8_t n);                // lo aplica y lo guarda para todos los sketches
+uint8_t tftPanelActual();
+#define TFT_PANELES 4
+#define TFT_PANEL_DEFECTO 2                 // "3 de 4" en los menús: el que da los colores correctos en esta CYD
 
 #if defined(TFT_BOARD_CYD024)
 // Ajustes guardados en la placa (NVS, namespace "esptft"); tftBegin() los carga solo.

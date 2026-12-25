@@ -1,5 +1,6 @@
 /*
- * Clima ESP32 + ST7789V (240x320, landscape).
+ * Clima ESP32, pantalla 320x240 horizontal (protoboard ST7789V o CYD 2.4").
+ * Compilar: ./placa.sh proto|cyd024 tft_weather_esp32 --upload
  *
  * - Detecta ubicación al arrancar via http://ip-api.com/json/
  * - Cicla cada 5 s entre: ubicación detectada + ciudades fijas de El Salvador
@@ -9,9 +10,7 @@
  * Requiere: secrets.h con WIFI_SSID y WIFI_PASS
  */
 
-#include <SPI.h>
-#include <Adafruit_GFX.h>
-#include <Adafruit_ST7789.h>
+#include <EspTftDisplay.h>   // pantalla + pines de la placa (proto o CYD: ./placa.sh)
 #include <WiFi.h>
 #include <WiFiClient.h>           // ip-api es HTTP plano
 #include <WiFiClientSecure.h>
@@ -19,11 +18,6 @@
 #include <ArduinoJson.h>
 #include "secrets.h"
 
-#define TFT_CS   16
-#define TFT_DC   17
-#define TFT_RST  21
-
-Adafruit_ST7789 tft = Adafruit_ST7789(TFT_CS, TFT_DC, TFT_RST);
 
 struct City {
     char  name[24];
@@ -498,11 +492,7 @@ void setup() {
     Serial.begin(115200);
     delay(50);
 
-    tft.init(240, 320, SPI_MODE3);
-    tft.setSPISpeed(20000000UL);
-    tft.setRotation(1);
-    tft.invertDisplay(false);
-    tft.fillScreen(ST77XX_BLACK);
+    tftBegin(TFT_LANDSCAPE);     // 320x240 en las dos placas
 
     COL_TEXT  = ST77XX_WHITE;
     COL_DIM   = tft.color565(120, 120, 130);
