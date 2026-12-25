@@ -130,6 +130,29 @@ def ruta_video(ident, clave):
                         return x[5:]
 
 
+_tarjetas = {}
+
+
+def tarjeta(ident):
+    """La tarjeta con botones que la app muestra al final de un turno: {q, ops}, o None si ya se contestó."""
+    for ruta in glob.glob(f"{RAIZ}/*/{ident}.jsonl"):
+        sello = (os.path.getmtime(ruta), os.path.getsize(ruta))
+        if _tarjetas.get(ruta, (0,))[0] != sello:
+            r = None
+            for o in _lineas(ruta, 1 << 20):
+                c = (o.get("message") or {}).get("content")
+                bs = [b for b in c if isinstance(b, dict)] if isinstance(c, list) else []
+                if o.get("type") == "user" and (isinstance(c, str) or any(b.get("type") != "tool_result" for b in bs)):
+                    r = None                             # empezó otro turno
+                for b in bs:
+                    if b.get("type") == "tool_use" and str(b.get("name")).endswith("ccd_turn__wrap_up"):
+                        e = b.get("input") or {}
+                        ops = [a["label"] for a in e.get("actions") or [] if isinstance(a, dict) and a.get("label")]
+                        r = {"q": e["ask"], "ops": ops[:4]} if e.get("ask") and ops else None
+            _tarjetas[ruta] = (sello, r)
+        return _tarjetas[ruta][1]
+
+
 def _accion(b):
     """Qué está haciendo, en palabras: la descripción de la herramienta o el archivo que toca."""
     n, i = b.get("name", ""), b.get("input") or {}

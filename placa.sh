@@ -5,13 +5,14 @@
 #   ./placa.sh cyd024 tft_clock_esp32 --upload     # CYD 2.4" de Temu
 #   PORT=/dev/ttyUSB1 ./placa.sh cyd024 cyd_probe --upload
 #
+# FINAL=1 delante: versión final del monitor, sin mensajes, órdenes ni capturas por USB (carpeta de compilación aparte).
 # Extra: EXTRA_FLAGS="-DTFT_INVERT=1" para probar banderas sin tocar el código.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 placa="${1:-}"; sketch="${2:-}"; shift 2 || true
 if [[ -z "$placa" || -z "$sketch" ]]; then
-    sed -n 2,9p "$0"; exit 1
+    sed -n 2,10p "$0"; exit 1
 fi
 
 case "$placa" in
@@ -30,7 +31,8 @@ case "$placa" in
         flags="$(echo $flags)" ;;   # a una sola línea
     *) echo "placa desconocida: $placa (usa proto o cyd024)"; exit 1 ;;
 esac
-flags="$flags ${EXTRA_FLAGS:-}"
+flags="$flags ${EXTRA_FLAGS:-}"; salida="build/$placa/$sketch"
+if [[ "${FINAL:-0}" == 1 ]]; then flags="$flags -DDEPURAR=0"; salida="build/$placa-final/$sketch"; fi
 
 libs=(--library libraries/EspTftDisplay)
 for l in EspTinyIA EspLienzo; do
@@ -38,7 +40,7 @@ for l in EspTinyIA EspLienzo; do
 done
 
 args=(compile --fqbn "${FQBN:-esp32:esp32:esp32}" "${libs[@]}"
-      --build-path "build/$placa/$sketch"
+      --build-path "$salida"
       --build-property "compiler.cpp.extra_flags=$flags"
       --build-property "compiler.c.extra_flags=$flags")
 

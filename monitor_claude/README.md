@@ -39,8 +39,15 @@ unos 10), sin sonido. Un toque pausa o sigue; al terminar, otro toque lo repite.
 
 - **Preguntas con opciones** (`AskUserQuestion`): el hook `--pregunta` (PermissionRequest) espera a la placa mientras la
   PC muestra el mismo diálogo; vale la primera respuesta. Claude la recibe como respuesta de la persona.
-- **Consultas** (Resume, ¿Qué falta?, ¿Qué sigue?): el hook `--espera` (Stop, `asyncRewake`) despierta una sesión en
-  reposo. Claude lo recibe marcado como automático, así que sirve para preguntar, no para aprobar.
+- La barra del chat muestra las dos acciones más útiles del momento y una flecha con el resto (Sigue, Resume, ¿Qué falta?,
+  ¿Qué sigue?, Revísalo, Explícame).
+- **Tarjetas de la app** ("Sí, adelante" / "Quiero cambios"): se leen del historial y salen con los mismos botones. Al confirmar,
+  Claude repite esa pregunta con opciones y recibe la elección ya hecha; si cambia la pregunta, la placa vuelve a preguntar.
+- **Responder** (naranja) sale cuando Claude terminó con una pregunta escrita como texto. Un "Sí" mandado por un hook le llega
+  marcado como automático y no vale como aprobación; por eso el botón le pide que repita la pregunta con opciones, y esa
+  respuesta sí es de la persona. Tarda unos segundos y la pregunta se abre sola.
+- **Sigue, Resume, ¿Qué falta?**: el hook `--espera` (Stop, `asyncRewake`) despierta una sesión en reposo. Sigue solo
+  continúa lo ya pedido; si falta una aprobación, la pregunta con opciones.
 - La placa solo manda el número de la opción, nunca texto libre. Los permisos (Bash, editar...) se siguen dando en la PC.
 - Los hooks entran con `instalar.py` y valen para las sesiones que se abran después; `--quitar` los saca.
 - La respuesta sugerida de la app no se puede leer: no se guarda ni llega a los hooks.

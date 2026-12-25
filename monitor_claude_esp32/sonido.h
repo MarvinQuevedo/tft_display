@@ -41,7 +41,7 @@ static void tareaSonido(void*) {
         if (e == ESP_OK) delay(130);                 // lo que queda en el DMA
         nivelSon = 0;
         if (h) { dac_continuous_disable(h); dac_continuous_del_channels(h); }
-        if (p.k != 'k' || e != ESP_OK) Serial.printf("[sonido] %c %u ms, %s\n", p.k, (unsigned)(millis() - t0), esp_err_to_name(e));
+        if (p.k != 'k' || e != ESP_OK) traza("[sonido] %c %u ms, %s\n", p.k, (unsigned)(millis() - t0), esp_err_to_name(e));
     }
 }
 static void sonidoBegin() { colaSon = xQueueCreate(3, sizeof(Pedido)); xTaskCreatePinnedToCore(tareaSonido, "sonido", 3072, nullptr, 2, nullptr, 0); }
@@ -53,12 +53,12 @@ static SDL_AudioDeviceID parlante = 0;
 static void sonidoBegin() {
     SDL_AudioSpec q = {}; q.freq = TASA; q.format = AUDIO_S8; q.channels = 1; q.samples = 512;
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO) && (parlante = SDL_OpenAudioDevice(nullptr, 0, &q, nullptr, 0))) SDL_PauseAudioDevice(parlante, 0);
-    else Serial.printf("[sonido] sin audio: %s\n", SDL_GetError());
+    else traza("[sonido] sin audio: %s\n", SDL_GetError());
 }
 static void tocarSon(char k, int tono, int vol) {
     static Sinte z; if (!parlante || !z.empezar(k, tono, vol)) return;
     std::vector<int8_t> b(z.total); for (auto& x : b) x = z.muestra();
     SDL_ClearQueuedAudio(parlante); SDL_QueueAudio(parlante, b.data(), b.size());
-    if (k != 'k') Serial.printf("[sonido] %c %d ms\n", k, z.total * 1000 / TASA);
+    if (k != 'k') traza("[sonido] %c %d ms\n", k, z.total * 1000 / TASA);
 }
 #endif

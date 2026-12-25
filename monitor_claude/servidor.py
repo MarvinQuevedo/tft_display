@@ -6,7 +6,7 @@
 wss://<IP>:8443  pide  Authorization: Bearer <token>. Los hooks entran por 127.0.0.1:8788.
 Mensajes a la placa: estado, aviso, chat e imágenes en binario. De la placa: chat, img, alto, resp, rap, visto, silenciar, probar.
 """
-import asyncio, base64, collections, hmac, io, json, os, pathlib, socket, ssl, sys, time, unicodedata
+import asyncio, base64, collections, hmac, io, json, os, pathlib, socket, ssl, sys, time, unicodedata, zlib
 import numpy as np
 import websockets
 from PIL import Image, ImageFilter, ImageOps
@@ -27,8 +27,18 @@ remotas = {}                       # equipo -> (ok, sesiones)
 hooks = {}                         # id -> {"estado","t","detalle"} hasta el siguiente cambio del archivo
 preguntas = {}                     # id -> pregunta de opciones que espera respuesta
 esperas = {}                       # id -> futuro de una sesión en reposo que se puede despertar
-CONSULTAS = {"Resume": "Resume en tres frases cortas qué se hizo.", "¿Qué falta?": "Di en pocas frases qué falta y si algo está bloqueado.",
-             "¿Qué sigue?": "Propón en pocas frases el siguiente paso, sin empezarlo todavía."}
+CON_OPCIONES = ("hazla con la herramienta AskUserQuestion: esa respuesta sí es de la persona. Contexto y opciones muy cortos (por ejemplo «Sí, hazlo», «No» y "
+                "las alternativas que hayas dado). No hagas nada de eso hasta que conteste")
+CONSULTAS = {
+    "Sigue": "No aprueba nada nuevo: continúa solo con lo que la persona ya pidió o aprobó. Si falta una decisión o aprobación suya, " + CON_OPCIONES + ".",
+    "Resume": "Es solo una consulta, no aprueba nada. Resume en tres frases cortas qué se hizo.",
+    "¿Qué falta?": "Es solo una consulta, no aprueba nada. Di en pocas frases qué falta y si algo está bloqueado.",
+    "¿Qué sigue?": "Es solo una consulta, no aprueba nada. Propón en pocas frases el siguiente paso, sin empezarlo todavía.",
+    "Revísalo": "Revisa que lo último que hiciste funciona, solo con lecturas y pruebas; no cambies nada y di en pocas frases qué encontraste.",
+    "Explícame": "Es solo una consulta, no aprueba nada. Explica lo último en palabras sencillas y en pocas frases.",
+    "Responder": "Todavía no ha contestado: quiere hacerlo desde ahí. Repite la pregunta pendiente de tu último mensaje, pero " + CON_OPCIONES + ". No repitas el resumen."}
+elegidas = {}                      # id -> (pregunta, opción, hora): lo que la persona tocó en una tarjeta de la app
+piden = {}                         # id -> 0..2: si el último mensaje de una sesión en reposo termina con una pregunta (hook.py: pide)
 turno_pregunta = 0
 previo = {}                        # id -> (estado, desde), para detectar cambios
 memoria = json.loads(GUARDADO.read_text()) if GUARDADO.exists() else {"vistas": {}, "mudas": []}
@@ -74,7 +84,7 @@ def compacto(s):
     vent = 1_000_000 if s["ctx"] > 200_000 or CFG.get("ventana_1m", True) else 200_000
     return {"id": s["id"], "ti": latin(s["titulo"], 48).replace("\n", " "), "pr": latin(s["proyecto"], 24), "es": s["estado"],
             "de": int(s["inicio"] if s["estado"] == "trabaja" and s["inicio"] else s["desde"]), "ac": latin(s["accion"], 46).replace("\n", " "), "ul": latin(s["ultimo"][:200], 46).replace("\n", " "), "ct": s["ctx"], "pc": min(100, round(100 * s["ctx"] / vent)),
-            "mb": round(s["bytes"] / 1e6, 1), "mo": s["modelo"], "tu": s["turno"], "eq": s["equipo"], "mu": s["id"] in memoria["mudas"], "fi": bool(s.get("fija")), "re": s["id"] in esperas and s["estado"] in ("termino", "leida", "quieta")}
+            "mb": round(s["bytes"] / 1e6, 1), "mo": s["modelo"], "tu": s["turno"], "eq": s["equipo"], "mu": s["id"] in memoria["mudas"], "fi": bool(s.get("fija")), "re": (2 if piden.get(s["id"]) else 1) if s["id"] in esperas and s["estado"] in ("termino", "leida", "quieta") else 0}
 
 
 def preguntas_ahora():
@@ -83,12 +93,47 @@ def preguntas_ahora():
         q = p["qs"][p["i"]]
         r.append({"id": i, "n": p["n"], "i": p["i"], "tot": len(p["qs"]), "q": latin(q["question"], 230).replace("\n", " "), "m": bool(q.get("multiSelect")),
                   "o": [{"l": latin(o["label"], 60), "d": latin(o.get("description") or "", 60).replace("\n", " ")} for o in q["options"][:4]]})
+    for s in lista:                            # las tarjetas con botones de la app, si la sesión se puede despertar
+        if len(r) < 3 and (t := tarjeta(s["id"])):
+            r.append({"id": s["id"], "n": t["n"], "i": 0, "tot": 1, "q": latin(t["q"], 230).replace("\n", " "), "m": False, "tj": True, "o": [{"l": latin(o, 60), "d": ""} for o in t["ops"]]})
     return r
+
+
+def tarjeta(ident):
+    s = next((s for s in lista if s["id"] == ident), None)
+    if not s or ident not in esperas or ident in preguntas or s["estado"] not in ("termino", "leida", "quieta") or time.time() - elegidas.get(ident, (0, 0, 0))[2] < 90:
+        return None
+    t = S.tarjeta(ident)
+    return t and dict(t, n=100000 + zlib.crc32(t["q"].encode()) % 100000)
+
+
+def igual(a, b):
+    return " ".join(a.lower().split()) == " ".join(b.lower().split())
+
+
+def ya_elegida(ident, qs):
+    """La persona ya tocó una opción de esta misma pregunta en la placa: se entrega esa. Si Claude cambió algo, se vuelve a preguntar."""
+    q, op, t = elegidas.pop(ident, ("", "", 0))
+    if len(qs) == 1 and time.time() - t < 120 and igual(qs[0]["question"], q) and not qs[0].get("multiSelect"):
+        for o in qs[0]["options"]:
+            if igual(o["label"], op):
+                return json.dumps({qs[0]["question"]: o["label"]}, ensure_ascii=False)
 
 
 def responder(ident, k):
     """La placa solo manda números: el texto de la respuesta sale siempre de las opciones que ofreció Claude."""
     n, i, marcas = (int(v) for v in k.split("|"))
+    if n >= 100000:
+        t = tarjeta(ident)
+        el = [o for j, o in enumerate(t["ops"]) if marcas >> j & 1] if t and t["n"] == n else []
+        if len(el) == 1 and not esperas[ident].done():
+            elegidas[ident] = (t["q"], el[0], time.time())
+            hooks[ident] = {"estado": "trabaja", "t": time.time(), "detalle": el[0]}
+            esperas.pop(ident).set_result(
+                "La persona ya tocó una opción de tu pregunta pendiente en su monitor de escritorio. Para que su elección te llegue como respuesta suya, llama ahora a "
+                "AskUserQuestion con una sola pregunta, copiada exactamente: " + json.dumps(t["q"], ensure_ascii=False) + " y exactamente estas opciones, en este orden: "
+                + json.dumps(t["ops"], ensure_ascii=False) + " (descripciones cortas, multiSelect false). No escribas nada antes ni hagas nada hasta recibir la respuesta.")
+        return
     p = preguntas.get(ident)
     if not p or (n, i) != (p["n"], p["i"]) or p["fut"].done():
         return
@@ -117,6 +162,8 @@ async def retener(d, r):
         qs = d["tool_input"]["questions"]
         if not all(q["question"] and q["options"] for q in qs):
             return ""
+        if r0 := ya_elegida(ident, qs):
+            return r0
         turno_pregunta += 1
         preguntas[ident] = mio = {"n": turno_pregunta, "qs": qs, "i": 0, "res": {}, "fut": fut, "t": time.time()}
         hooks[ident] = {"estado": "permiso", "t": time.time(), "detalle": qs[0]["question"]}
@@ -124,6 +171,7 @@ async def retener(d, r):
     else:
         soltar(ident)
         esperas[ident] = mio = fut
+        piden[ident] = d.get("pide", 0)
         donde = esperas
     await refrescar()
     cierre = asyncio.ensure_future(r.read(1))
@@ -138,7 +186,7 @@ async def retener(d, r):
 
 
 def estado():
-    return {"t": "estado", "preg": preguntas_ahora(), "rap": list(CONSULTAS), "ahora": int(time.time()), "ses": [compacto(s) for s in lista[:16]],
+    return {"t": "estado", "preg": preguntas_ahora(), "rap": list(CONSULTAS)[:6], "ahora": int(time.time()), "ses": [compacto(s) for s in lista[:16]],
             "eq": [{"n": "PC", "ok": True}] + [{"n": e, "ok": ok} for e, (ok, _) in remotas.items()], "cuota": {k: v for k, v in cuota.items() if v["r"] > time.time()} or None}
 
 
@@ -430,7 +478,7 @@ async def atender(ws):
                     nombre, texto = list(CONSULTAS.items())[int(m["k"])]
                     f = esperas.pop(ident)
                     if not f.done():
-                        f.set_result(f"La persona tocó el botón «{nombre}» en su monitor de escritorio. Es solo una consulta, no aprueba nada. {texto}")
+                        f.set_result(f"La persona tocó el botón «{nombre}» en su monitor de escritorio. {texto}")
                         hooks[ident] = {"estado": "trabaja", "t": time.time(), "detalle": nombre}
                     await refrescar()
                 elif t == "visto" and ident in previo:

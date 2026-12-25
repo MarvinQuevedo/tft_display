@@ -115,6 +115,7 @@ Placa ya armada (serigrafía `ESP32-024`, CH340C, USB-C). Se compila con `./plac
 
 - **Probar sin subir:** `monitor_claude_pc/correr.sh` compila el mismo `.ino` para Linux (SDL2). `serial_tools/pantalla.py` manda órdenes y captura la pantalla de la placa, de la PC (`--pc`) o de ambas (`--ambas`, con % de diferencia).
 - Las funciones de dibujo corren una vez por franja: usar `tc` (hora del cuadro), nunca `millis()`, o la animación sale partida.
+- **Versión final:** `FINAL=1 ./placa.sh cyd024 monitor_claude_esp32 --upload` compila con `DEPURAR=0`: sin mensajes, órdenes ni capturas por USB (`pantalla.py` no funciona con ella). Los mensajes nuevos van con `traza(...)`, no con `Serial.printf`.
 - **RAM en la CYD:** `ESP.getFreeHeap()` cuenta memoria que no sirve para datos; medir con `heap_caps_get_free_size(MALLOC_CAP_8BIT)` (`ramLibre()`).
 - **El táctil y la pantalla comparten SPI:** no leer el táctil hasta que todas las franjas hayan salido, o la placa se reinicia.
 - `libraries/EspLienzo`: dibujo por franjas de 24 renglones con suavizado; el núcleo 1 dibuja, el 0 envía, y las franjas iguales no se reenvían. No guarda la pantalla completa en RAM.

@@ -12,12 +12,12 @@
 struct Sesion {
     char id[37], titulo[100], proyecto[50], accion[96], ultimo[96], modelo[20], equipo[16];
     char estado;            // p=permiso f=fallo t=terminó w=trabaja l=leída q=quieta
-    uint32_t desde, ctx, turno; uint8_t pct; float mb; bool muda, fija, responde;
+    uint32_t desde, ctx, turno; uint8_t pct; float mb; bool muda, fija; uint8_t responde;       // 1 en reposo, 2 además terminó con una pregunta
 };
 struct Aviso { char id[37], titulo[100], equipo[16]; String texto; char tipo; uint32_t turno, hora, llego; bool prueba; };
-struct Pregunta { char id[37], q[470], op[4][122], de[4][122]; int n; uint8_t i, tot, nop; bool multi; };
+struct Pregunta { char id[37], q[470], op[4][122], de[4][122]; int n; uint8_t i, tot, nop; bool multi, tj; };      // tj: tarjeta con botones de la app
 struct Datos {
-    Pregunta preg[2]; int npreg = 0; char rap[3][28] = {};
+    Pregunta preg[3]; int npreg = 0; char rap[6][28] = {};
     Sesion s[16]; int n = 0;
     struct { char n[16]; bool ok; } eq[4]; int neq = 0;
     int h5 = -1, d7 = -1; uint32_t r5 = 0, r7 = 0;
@@ -49,7 +49,7 @@ static char letraEstado(const char* e) {
 }
 static void recibir(uint8_t* p, size_t len) {
     JsonDocument d;
-    if (deserializeJson(d, p, len)) { if (!mudo) Serial.println("[ws] json inválido"); return; }
+    if (deserializeJson(d, p, len)) { if (!mudo) traza("[ws] json inválido\n"); return; }
     const char* t = d["t"] | "";
     xSemaphoreTake(candado, portMAX_DELAY);
     if (!strcmp(t, "estado")) {
@@ -66,12 +66,12 @@ static void recibir(uint8_t* p, size_t len) {
         }
         red.npreg = 0;
         for (JsonObject o : d["preg"].as<JsonArray>()) {
-            if (red.npreg >= 2) break;
+            if (red.npreg >= 3) break;
             Pregunta& p = red.preg[red.npreg++];
-            strlcpy(p.id, o["id"] | "", 37); strlcpy(p.q, o["q"] | "", sizeof p.q); p.n = o["n"]; p.i = o["i"]; p.tot = o["tot"]; p.multi = o["m"]; p.nop = 0;
+            strlcpy(p.id, o["id"] | "", 37); strlcpy(p.q, o["q"] | "", sizeof p.q); p.n = o["n"]; p.i = o["i"]; p.tot = o["tot"]; p.multi = o["m"]; p.tj = o["tj"]; p.nop = 0;
             for (JsonObject x : o["o"].as<JsonArray>()) if (p.nop < 4) { strlcpy(p.op[p.nop], x["l"] | "", 122); strlcpy(p.de[p.nop++], x["d"] | "", 122); }
         }
-        for (int i = 0; i < 3; i++) strlcpy(red.rap[i], d["rap"][i] | "", 28);
+        for (int i = 0; i < 6; i++) strlcpy(red.rap[i], d["rap"][i] | "", 28);
         red.neq = 0;
         for (JsonObject o : d["eq"].as<JsonArray>()) {
             if (red.neq >= 4) break;
@@ -113,11 +113,11 @@ static void recibirImagen(uint8_t* p, size_t len) {
 }
 static void paso(uint8_t p) { xSemaphoreTake(candado, portMAX_DELAY); red.paso = p; red.version++; xSemaphoreGive(candado); }
 static void eventoWs(WStype_t t, uint8_t* p, size_t len) {
-    if (t == WStype_CONNECTED) { if (!mudo) Serial.printf("[ws] conectado a los %lu ms, heap %u\n", millis(), (unsigned)ESP.getFreeHeap()); conexion(true, true); paso(2); }
-    else if (t == WStype_DISCONNECTED) { if (red.conectado) if (!mudo) Serial.println("[ws] desconectado"); conexion(WiFi.status() == WL_CONNECTED, false); }
+    if (t == WStype_CONNECTED) { if (!mudo) traza("[ws] conectado a los %lu ms, heap %u\n", millis(), (unsigned)ESP.getFreeHeap()); conexion(true, true); paso(2); }
+    else if (t == WStype_DISCONNECTED) { if (red.conectado) if (!mudo) traza("[ws] desconectado\n"); conexion(WiFi.status() == WL_CONNECTED, false); }
     else if (t == WStype_TEXT) recibir(p, len);
     else if (t == WStype_BIN) recibirImagen(p, len);
-    else if (t == WStype_ERROR) if (!mudo) Serial.println("[ws] error");
+    else if (t == WStype_ERROR) if (!mudo) traza("[ws] error\n");
 }
 static void tareaRed(void*) {
     WiFi.mode(WIFI_STA); WiFi.setAutoReconnect(true); 
@@ -128,7 +128,7 @@ static void tareaRed(void*) {
     if (!hay || ap.canal != WiFi.channel() || memcmp(ap.mac, WiFi.BSSID(), 6)) { ap.canal = WiFi.channel(); memcpy(ap.mac, WiFi.BSSID(), 6); p.begin("monitor", false); p.putBytes("ap", &ap, sizeof ap); p.end(); }
     WiFi.setSleep(false);
     conexion(true, false); paso(1);
-    if (!mudo) Serial.printf("[wifi] a los %lu ms, %s\n", millis(), WiFi.localIP().toString().c_str());
+    if (!mudo) traza("[wifi] a los %lu ms, %s\n", millis(), WiFi.localIP().toString().c_str());
     // Para validar el certificado basta una fecha posterior a su creación: se parte de la fecha de compilación y la PC
     // manda la hora exacta al conectar. NTP queda de fondo por si la PC no responde.
     if (time(nullptr) < 1700000000) { tm x = {}; strptime(__DATE__ " " __TIME__, "%b %d %Y %H:%M:%S", &x); x.tm_isdst = 0; timeval tv = {mktime(&x), 0}; settimeofday(&tv, nullptr); }

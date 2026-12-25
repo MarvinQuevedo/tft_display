@@ -1,5 +1,14 @@
 // Texto con fuentes suaves (UTF-8, Latin-1), sprites con opacidad y ajuste de color.
 #pragma once
+// DEPURAR 1: mensajes, órdenes de prueba y capturas por USB. En 0 nada de eso se compila (FINAL=1 ./placa.sh ...)
+#ifndef DEPURAR
+#define DEPURAR 1
+#endif
+#if DEPURAR
+#define traza(...) Serial.printf(__VA_ARGS__)
+#else
+#define traza(...) ((void)0)
+#endif
 enum Vista { CARGA, REPOSO, LISTA, SESION, DATOS, CUOTA, PLACA, COLOR, DESTELLO, AVISO, IMAGEN, PREGUNTA, ANIMA };
 #include <vector>
 #include "letras.h"

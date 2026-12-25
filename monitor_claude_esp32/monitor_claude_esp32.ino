@@ -6,6 +6,7 @@
  * Necesita monitor_claude/servidor.py en la PC y secrets.h (monitor_claude/secretos_placa.sh lo crea).
  * Núcleo 1: dibujo y táctil. Núcleo 0: WiFi + WebSocket seguro (red.h) y envío a la pantalla (EspLienzo).
  * Serie 115200, una orden por línea (serial_tools/pantalla.py las manda y guarda capturas):
+ * Versión final, sin nada de esto: FINAL=1 delante de ./placa.sh
  *   P n baja hasta la imagen n del chat · I información · C captura · V n abre la vista n · T x y toca · D x0 y0 x1 y1 ms arrastra · A t|p|f aviso de prueba · S k suena k
  */
 #include <vector>
@@ -40,7 +41,9 @@ static uint32_t tc = 0;                             // hora del cuadro: todas la
 static uint32_t tVista = 0, tToque = 0, tFranja = 0;
 static int panelAj = 0, luz = 0;
 
-static void ir(Vista v) { vista = v; tVista = millis(); sucio = true; }
+static bool masOp = false;                          // menú de más opciones abierto en la sesión
+static bool sinCab = false; static float cabY = 0;   // al leer un chat la cabecera se esconde; cabY: cuántos píxeles subió
+static void ir(Vista v) { masOp = false; sinCab = false; cabY = 0; vista = v; tVista = millis(); sucio = true; }
 static const Sesion* buscar(const char* id) { for (int i = 0; i < d.n; i++) if (!strcmp(d.s[i].id, id)) return &d.s[i]; return nullptr; }
 static int cuenta(const char* e) { int n = 0; for (int i = 0; i < d.n; i++) n += strchr(e, d.s[i].estado) != nullptr; return n; }
 
@@ -220,7 +223,7 @@ static std::vector<Burbuja> chat;
 static char chatId[37] = "", cDesde[32] = "", cHasta[32] = "";
 static bool chatMas = false, chatListo = false; static uint32_t chatPide = 0, chatFin = 0; static size_t chatLetras = 0;
 static const Pregunta* preguntaDe(const char* id) { for (int i = 0; i < d.npreg; i++) if (!strcmp(d.preg[i].id, id)) return &d.preg[i]; return nullptr; }
-static uint32_t tRap = 0;                           // cuándo se mandó una consulta
+static uint32_t tRap = 0, tResponder = 0;           // cuándo se mandó una consulta; y si se espera que Claude pregunte con opciones
 static int altoBarra() { const Sesion* s = buscar(sel); return s && (preguntaDe(sel) || s->responde || (tRap && millis() - tRap < 6000)) ? 36 : 0; }
 static const int YC = HD;                           // inicio de la conversación
 static const struct { const Fuente* f; int ar; const char* n; } TAM[4] = {{&F13, 15, "Chica"}, {&F16, 18, "Normal"}, {&F20, 23, "Grande"}, {&F24, 27, "Enorme"}};
@@ -378,17 +381,31 @@ static void pImagen() {
     else { rect(130, 104, 60, 32, FONDO); puntos(149, 124, BLANCO, 4); }
     mandos();
 }
-static void cabeceraSesion(const Sesion& s, bool datos) {
+static void cabeceraSesion(const Sesion& s, bool datos, int a = 0) {      // a: píxeles que está subida
     char b[24]; uint16_t f = s.estado == 'w' ? AZUL : GRISO, c = BLANCO; if (strchr("ptf", s.estado)) coloresAviso(s.estado, f, c);
-    rect(0, 0, 320, HD, f); if (toca(0, 0, 250, HD)) rect(0, 0, 36, HD, mezcla(f, c, 6));
-    for (int j = 0; j < 16; j++) if (10 + j >= fy && 10 + j < fy + FH) tramo(24 - 12 * (1 - fabsf(j - 7.5f) / 8), 24, 10 + j, c);
-    letra(F16, 38, 16, s.titulo, c, 214);
-    if (!d.conectado) letra(F13, 38, 30, "Reconectando", c);
-    else if (s.estado == 'w') { puntos(41, 28, c, 1.8f); letra(F13, 60, 30, s.accion[0] ? s.accion : "Trabajando", c, 192); }
-    else { snprintf(b, sizeof b, "%s, %s", nombreEstado(s.estado), hace(s.desde)); letra(F13, 38, 30, b, c, 214); }
-    rect(260, 3, 57, 30, toca(250, 0, 70, HD) ? mezcla(FONDO, BLANCO, 8) : FONDO);       // botón: datos o chat
-    if (datos) letraC(F16, 288, 24, "Chat", BLANCO);
-    else { snprintf(b, sizeof b, "%d%%", s.pct); letraC(F16, 288, 19, b, BLANCO); barra(265, 25, 47, 4, s.pct, s.pct >= 70 ? NARANJA : CELESTE, GRISO); }
+    if (a) rect(0, 0, 320, 3, f);                   // escondida, queda una línea con el color del estado
+    if (a >= HD) return;
+    rect(0, -a, 320, HD, f); if (!a && toca(0, 0, 250, HD)) rect(0, 0, 36, HD, mezcla(f, c, 6));
+    for (int j = 0; j < 16; j++) if (10 + j - a >= fy && 10 + j - a < fy + FH) tramo(24 - 12 * (1 - fabsf(j - 7.5f) / 8), 24, 10 + j - a, c);
+    letra(F16, 38, 16 - a, s.titulo, c, 214);
+    if (!d.conectado) letra(F13, 38, 30 - a, "Reconectando", c);
+    else if (s.estado == 'w') { puntos(41, 28 - a, c, 1.8f); letra(F13, 60, 30 - a, s.accion[0] ? s.accion : "Trabajando", c, 192); }
+    else { snprintf(b, sizeof b, "%s, %s", nombreEstado(s.estado), hace(s.desde)); letra(F13, 38, 30 - a, b, c, 214); }
+    rect(260, 3 - a, 57, 30 - a, !a && toca(250, 0, 70, HD) ? mezcla(FONDO, BLANCO, 8) : FONDO);       // botón: datos o chat
+    if (datos) letraC(F16, 288, 24 - a, "Chat", BLANCO);
+    else { snprintf(b, sizeof b, "%d%%", s.pct); letraC(F16, 288, 19 - a, b, BLANCO); barra(265, 25 - a, 47, 4, s.pct, s.pct >= 70 ? NARANJA : CELESTE, GRISO); }
+}
+// Barra de abajo: las dos acciones más útiles ahora y una flecha con el resto.
+// Devuelve 0..5 una consulta (d.rap), 6 Responder, 100+j la opción j de la tarjeta
+static const int YM = 78;                           // donde empieza el menú de más opciones
+static int accionBarra(const Sesion& s, const Pregunta* q, int i, const char*& t) {
+    if (q && q->nop <= 2 && i < q->nop) { t = q->op[i]; return 100 + i; }
+    if ((q || s.responde == 2) && !i) { t = "Responder"; return 6; }
+    int k = q || s.responde == 2 ? 0 : i; t = d.rap[k]; return k;
+}
+static void tecla(int x, int y, int w, int h, const char* t, uint16_t f, uint16_t c) {
+    rect(x, y, w, h, toca(x, y, w, h) ? mezcla(f, c, 9) : f);
+    if (ancho(F16, t) <= w - 10) letraC(F16, x + w / 2, y + h / 2 + 5, t, c); else letra(F16, x + 6, y + h / 2 + 5, t, c, w - 10);
 }
 static void pSesion(const Sesion& s) {
     char b[24], h[8]; fondo(FONDO);
@@ -413,11 +430,17 @@ static void pSesion(const Sesion& s) {
     }
     if (altoBarra()) {                              // responder la pregunta, o consultas rápidas si está en reposo
         rect(0, 204, 320, 36, FONDO);
-        if (preguntaDe(sel)) boton(0, 206, 320, 34, "Responder la pregunta", NARANJA, TINTA);
+        const Pregunta* q = preguntaDe(sel); const char* t; int a;
+        if (q && !q->tj) boton(0, 206, 320, 34, "Responder la pregunta", NARANJA, TINTA);
         else if (tRap && tc - tRap < 6000) { rect(0, 206, 320, 34, GRISO); puntos(110, 226, BLANCO); letra(F16, 132, 228, "Enviado", BLANCO); }
-        else for (int i = 0; i < 3; i++) { int x = i * 107; rect(x, 206, 106, 34, toca(x, 206, 106, 34) ? mezcla(GRISO, BLANCO, 9) : GRISO); letraC(F16, x + 53, 228, d.rap[i], BLANCO); }
+        else {
+            for (int i = 0; i < 2; i++) { a = accionBarra(s, q, i, t); tecla(i * 136, 206, 135, 34, t, a >= 6 && !i ? NARANJA : GRISO, a >= 6 && !i ? TINTA : BLANCO); }
+            uint16_t f = masOp ? BLANCO : GRISO, c = masOp ? TINTA : BLANCO; tecla(272, 206, 48, 34, "", f, c);       // flecha: más opciones
+            for (int j = 0; j < 9; j++) { int y = 218 + j; float h = masOp ? 8 - j * .9f : j * .9f; if (y >= fy && y < fy + FH) tramo(296 - h, 296 + h, y, c); }
+            if (masOp) { rect(0, YM - 2, 320, 206 - YM, FONDO); for (int i = 0; i < 6; i++) tecla(i % 2 * 160, YM + i / 2 * 42, 159, 41, d.rap[i], GRISO, BLANCO); }
+        }
     }
-    cabeceraSesion(s, false);
+    cabeceraSesion(s, false, (int)lroundf(cabY));
 }
 // ── pregunta de opciones: se marca y se confirma con Responder, para que un roce no conteste nada
 static uint8_t marcas = 0; static int pregVista = -1; static bool pregEnviada = false; static std::vector<Renglon> pLin; static String pTxt;
@@ -580,7 +603,7 @@ static void guardarAjustes() {
     Preferences p; p.begin("monitor", false); p.putUChar("vol", volumen); p.putUChar("paq", timbre); p.putBool("toq", toques); p.putUChar("luz", luces); p.putUChar("let", letraChat); p.putUChar("bri", brillo); p.putShort("sat", aj.sat); p.putShort("con", aj.con); p.end();
 }
 static void cargarAjustes() {
-    Preferences p; p.begin("monitor", false); volumen = p.getUChar("vol", p.getBool("son", true) ? 2 : 0) & 3; timbre = p.getUChar("paq", 3) % CUANTOS; toques = p.getBool("toq", true); luces = p.getUChar("luz", 2) % 3; letraChat = p.getUChar("let", 1); brillo = p.getUChar("bri", 0); aj.sat = p.getShort("sat", 100); aj.con = p.getShort("con", 100); p.end(); ponerLetra();
+    Preferences p; p.begin("monitor", false); volumen = p.getUChar("vol", p.getBool("son", true) ? 2 : 0) & 3; timbre = p.getUChar("paq", 3); if (timbre >= CUANTOS) timbre = 3; toques = p.getBool("toq", true); luces = p.getUChar("luz", 2) % 3; letraChat = p.getUChar("let", 1); brillo = p.getUChar("bri", 0); aj.sat = p.getShort("sat", 100); aj.con = p.getShort("con", 100); p.end(); ponerLetra();
 }
 static void atendido(const char* id) { for (size_t i = 0; i < cola.size();) if (!strcmp(cola[i].id, id)) cola.erase(cola.begin() + i); else i++; }
 static void prepararAviso() { if (!cola.empty()) { partir(F16, cola[0].texto, 284, avLin); avTitulo = cola[0].titulo; partir(F18, avTitulo, 192, avTit); } }
@@ -616,11 +639,15 @@ static void sincronizar() {
     for (auto& a : nuevos) {
         if (vista == SESION && !strcmp(a.id, sel) && !a.prueba && millis() - tToque < 60000) { enviar("visto", sel); continue; }   // ya la está leyendo
         atendido(a.id); cola.insert(cola.begin(), a); if (cola.size() > 6) cola.pop_back();
-        prepararAviso(); sonar(a.tipo); Serial.printf("[aviso] %c\n", a.tipo);
+        prepararAviso(); sonar(a.tipo); traza("[aviso] %c\n", a.tipo);
         if (millis() - tToque < 15000 && vista != REPOSO && vista != AVISO && vista != DESTELLO) { franja = true; tFranja = millis(); } else { franja = false; ir(DESTELLO); }
     }
 }
 
+static void consultar(int a) {
+    char k[4]; snprintf(k, 4, "%d", a); enviar("rap", sel, k); tRap = tVerde = millis(); masOp = false; sonar('e');
+    if (a == 6 || !a) tResponder = millis();        // la pregunta que llegue se abre sola
+}
 static void tocar(int x, int y) {
     if (vista != PLACA && vista != ANIMA && vista != IMAGEN) sonar('k');
     if (franja && y < 58) { franja = false; if (x > 268) { cola.erase(cola.begin()); prepararAviso(); sucio = true; } else ir(AVISO); return; }
@@ -632,18 +659,26 @@ static void tocar(int x, int y) {
         case REPOSO: if (!cola.empty()) { ir(AVISO); } else ir(d.datos ? LISTA : CARGA); break;
         case LISTA: { int i = (y - HD + (int)rLista.y) / FILA; if (i < d.n) abrir(d.s[i].id); break; }
         case SESION:
-            if (y < HD) ir(x < 250 ? LISTA : DATOS);
+            if (y < HD && cabY > 0) sinCab = false;
+            else if (y < HD) ir(x < 250 ? LISTA : DATOS);
+            else if (masOp && y < 206) { if (y >= YM) consultar(min(2, (y - YM) / 42) * 2 + x / 160); masOp = false; sucio = true; }
             else if (altoBarra() && y >= 202) {
-                if (preguntaDe(sel)) ir(PREGUNTA);
-                else if (!tRap || millis() - tRap > 6000) { char k[4]; snprintf(k, 4, "%d", min(2, x / 107)); enviar("rap", sel, k); tRap = tVerde = millis(); sonar('e'); }
+                const Sesion* w = buscar(sel); const Pregunta* q = preguntaDe(sel); const char* t;
+                if (q && !q->tj) ir(PREGUNTA);
+                else if (w && (!tRap || millis() - tRap > 6000)) {
+                    if (x >= 272) { masOp = !masOp; sucio = true; break; }
+                    int a = accionBarra(*w, q, min(1, x / 136), t);
+                    if (q && a >= 6) { int y0, h; ir(PREGUNTA); geoPregunta(*q, y0, h); marcas = a >= 100 ? 1 << (a - 100) : 0; }      // queda marcada: falta confirmar
+                    else consultar(a);
+                }
             }
             else if (x >= 264 && y >= 184 - altoBarra() && rChat.y < rChat.tope() - 120) { rChat.y = rChat.tope(); rChat.v = 0; }
-            else tocarFoto(x, y);
+            else if (!tocarFoto(x, y)) sinCab = false;      // un toque en el texto la trae de vuelta
             break;
         case PREGUNTA: {
             const Pregunta* p = preguntaDe(sel); if (y < HD) { ir(x < 250 ? LISTA : SESION); break; } if (!p || pregEnviada) break;
             int y0, a; geoPregunta(*p, y0, a); int i = (y - y0) / a;
-            if (y >= 202) { if (marcas) { char k[24]; snprintf(k, sizeof k, "%d|%d|%d", p->n, p->i, marcas); enviar("resp", sel, k); pregEnviada = true; tVerde = millis(); sonar('e'); } }
+            if (y >= 202) { if (marcas) { char k[24]; snprintf(k, sizeof k, "%d|%d|%d", p->n, p->i, marcas); enviar("resp", sel, k); pregEnviada = true; tVerde = millis(); if (p->tj) tRap = tResponder = millis(); sonar('e'); } }
             else if (y >= y0 && i < p->nop) marcas = p->multi ? marcas ^ (1 << i) : 1 << i;
             break; }
         case IMAGEN:
@@ -677,7 +712,7 @@ static void tocar(int x, int y) {
                 else aj.con = aj.con >= 150 ? 90 : aj.con + 10;
                 tema();
             } else if (y >= 136 && x > 96) {
-                if (x > 208) { tftSavePanel(panelAj); guardarAjustes(); Serial.printf("[color] panel %d sat %d con %d\n", panelAj + 1, aj.sat, aj.con); }
+                if (x > 208) { tftSavePanel(panelAj); guardarAjustes(); traza("[color] panel %d sat %d con %d\n", panelAj + 1, aj.sat, aj.con); }
                 else { Preferences p; p.begin("esptft", true); tftPanel(p.getUChar("panel", TFT_PANEL_DEFECTO)); p.end(); cargarAjustes(); tema(); }
                 lienzoTodo(); ir(PLACA);
             }
@@ -699,13 +734,16 @@ static bool leerDedo(int& x, int& y) {
 }
 static struct Rollo* rollo() { return vista == LISTA ? &rLista : vista == SESION ? &rChat : nullptr; }
 static void atenderDedo() {
-    static uint32_t tm = 0, falta = 0; int x, y; uint32_t t = millis(); Rollo* r = rollo();
+    static uint32_t tm = 0, falta = 0; static int rumbo = 0; static bool mueveChat = false; int x, y; uint32_t t = millis(); Rollo* r = rollo();
     if (leerDedo(x, y)) {
         falta = 0;
-        if (!dedo.abajo) { dedo = {true, false, x, y, x, y, t}; if (r) { if (fabsf(r->v) > .05f) dedo.arrastra = true; r->v = 0; } sucio = true; }   // tocar frena
+        if (!dedo.abajo) { dedo = {true, false, x, y, x, y, t}; rumbo = 0; mueveChat = y >= HD || (vista == SESION && cabY > 0); if (r) { if (fabsf(r->v) > .05f) dedo.arrastra = true; r->v = 0; } sucio = true; }   // tocar frena
         else {
             if (!dedo.arrastra && (abs(y - dedo.y0) > 7 || abs(x - dedo.x0) > 14)) { dedo.arrastra = true; sucio = true; }
-            if (dedo.arrastra && r && dedo.y0 >= HD && !(vista == LISTA && dedo.y0 >= YT) && y != dedo.y) r->mover(dedo.y - y, t - tm);
+            if (dedo.arrastra && r && mueveChat && !(vista == LISTA && dedo.y0 >= YT) && y != dedo.y) { r->mover(dedo.y - y, t - tm); 
+                int m = dedo.y - y; rumbo = (m > 0) == (rumbo > 0) ? rumbo + m : m;       // hacia lo nuevo se esconde la cabecera; hacia lo anterior vuelve
+                if (vista == SESION && abs(rumbo) > 14) sinCab = rumbo > 0;
+            }
             else if (r && t - tm > 60) r->v = 0;
             if (y == dedo.y && x == dedo.x) return;
             dedo.x = x; dedo.y = y;
@@ -732,14 +770,15 @@ static void dibujar() {
 }
 
 // ───────────── serie: órdenes y capturas ─────────────
+#if DEPURAR
 static bool capturar = false;
 static void orden(char* l) {
     int a = 0, b = 0, c = 0, e = 0, m = 0; sscanf(l + 1, "%d %d %d %d %d", &a, &b, &c, &e, &m);
     switch (l[0]) {
-        case 'I': Serial.printf("[info] vista %d, %d sesiones, wifi %d, servidor %d, cuota %d, avisos %d, chat %d msj %d px y=%d, lista y=%d, RAM %u, bloque %u\n", vista, d.n, d.wifi, d.conectado, d.h5, (int)cola.size(), (int)chat.size(), rChat.alto, (int)rChat.y, (int)rLista.y, (unsigned)ramLibre(), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)); break;
+        case 'I': traza("[info] vista %d, %d sesiones, wifi %d, servidor %d, cuota %d, avisos %d, chat %d msj %d px y=%d, lista y=%d, RAM %u, bloque %u\n", vista, d.n, d.wifi, d.conectado, d.h5, (int)cola.size(), (int)chat.size(), rChat.alto, (int)rChat.y, (int)rLista.y, (unsigned)ramLibre(), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)); break;
         case 'C': capturar = true; break;
         case 'V': if ((a == DESTELLO || a == AVISO) && cola.empty()) break; if ((a == SESION || a == DATOS || a == PREGUNTA) && d.n) { abrir(d.s[min(b, d.n - 1)].id, false); }   /* una prueba no la marca como leída */ ir((Vista)constrain(a, 0, ANIMA)); tToque = millis(); break;
-        case 'P': { int y = chatMas ? 24 : 4, n = 0; rChat.y = 0; for (auto& q : chat) { if (!q.m.im.empty() && n++ == a) { rChat.y = constrain(yIm(q, y) - 60.f, 0.f, rChat.tope()); Serial.printf("[imagen] %d,%d de %dx%d, %d en RAM\n", 6, YC + yIm(q, y) - (int)rChat.y, q.m.im[0].w, q.m.im[0].h, (int)minis.size()); } y += q.alto; } sucio = true; break; }
+        case 'P': { int y = chatMas ? 24 : 4, n = 0; rChat.y = 0; for (auto& q : chat) { if (!q.m.im.empty() && n++ == a) { rChat.y = constrain(yIm(q, y) - 60.f, 0.f, rChat.tope()); traza("[imagen] %d,%d de %dx%d, %d en RAM\n", 6, YC + yIm(q, y) - (int)rChat.y, q.m.im[0].w, q.m.im[0].h, (int)minis.size()); } y += q.alto; } sucio = true; break; }
         case 'S': tocarSon(l[2], timbre, volumen ? volumen : 1); break;
         case 'T': sim = {a, b, a, b, millis(), 90}; break;
         case 'D': sim = {a, b, c, e, millis(), (uint32_t)max(m, 60)}; break;
@@ -757,9 +796,12 @@ static void mandarCaptura() {                       // 153600 bytes RGB565 a 921
     else lienzoCuadro(dibujar);
     lienzoCopia = nullptr; Serial.flush(); delay(120); Serial.updateBaudRate(115200); mudo = false;
 }
+#endif
 
 void setup() {
+#if DEPURAR
     Serial.begin(115200);
+#endif
     cargarAjustes();
     tftBegin(TFT_LANDSCAPE); tema(); panelAj = tftPanelActual();
     for (int p : {CYD_LED_R, CYD_LED_G, CYD_LED_B}) ledcAttach(p, 5000, 12);
@@ -767,21 +809,28 @@ void setup() {
     led(0, 0, 0); analogReadResolution(12); luz = analogRead(CYD_LDR);
     ledcAttach(TFT_BL, 5000, 8); ledcWrite(TFT_BL, 255);
     setenv("TZ", "CST6", 1); tzset();
-    if (!lienzoBegin()) { Serial.println("sin memoria"); while (true) delay(1000); }
+    if (!lienzoBegin()) { traza("sin memoria\n"); while (true) delay(1000); }
     redBegin(); tToque = millis(); ir(CARGA);
 }
 void loop() {
     static uint32_t cuadros = 0, t1 = 0, tl = 0, td = 0, ta = 0, us = 0; static int nivel = 255;
     uint32_t t0 = millis();
-    serie(); sincronizar(); atenderDedo(); t0 = millis();
+#if DEPURAR
+    serie();
+#endif
+    sincronizar(); atenderDedo(); t0 = millis();
     atenderTira();
     { static Vista antes = CARGA; if (antes == IMAGEN && vista != IMAGEN) { lienzoTodo(); if (esVideo(foto)) enviar("alto"); } antes = vista; }
+    if (tResponder && vista == SESION && preguntaDe(sel) && !preguntaDe(sel)->tj) { tResponder = 0; ir(PREGUNTA); }      // llegó con opciones: se abre sola
+    if (tResponder && millis() - tResponder > 90000) tResponder = 0;
     if (vista == PREGUNTA && !preguntaDe(sel)) ir(buscar(sel) ? SESION : LISTA);      // ya se contestó, aquí o en la PC
     if (vista == SESION) { int v = 240 - YC - altoBarra(); if (v != rChat.ver) { bool ab = rChat.y >= rChat.tope() - 4; rChat.ver = v; if (ab) rChat.y = rChat.tope(); sucio = true; } }
     if (tRap && buscar(sel) && buscar(sel)->estado == 'w' && millis() - tRap > 1500) tRap = 0;
     if (vista == IMAGEN && esVideo(foto) && fLista && !vQuieto) tToque = millis();      // viendo un video no se duerme
     Rollo* r = rollo(); bool mueve = r && r->paso(t0 - ta, !dedo.abajo); ta = t0;
-    if (vista == SESION) {
+    if (vista == SESION) {                          // al principio del chat vuelve sola: ahí no taparía nada
+        float meta = sinCab && chatListo ? constrain(rChat.y, 0.f, (float)HD) : 0, falta = meta - cabY; static uint32_t tc0 = 0; float dt = min<uint32_t>(t0 - tc0, 50); tc0 = t0;
+        if (falta) { cabY = fabsf(falta) < 1 ? meta : cabY + falta * min(1.f, dt / 60); mueve = true; sucio = true; }
         if (chatListo && chatMas && rChat.y < 200) pedirChat('<');
         else if (chatListo && d.conectado && millis() - chatFin > 4000) { chatFin = millis(); pedirChat(cHasta[0] ? '>' : 'i'); }
         else if (!chatListo && d.conectado) pedirChat('i');
@@ -794,8 +843,10 @@ void loop() {
     // solo se dibuja si algo cambió; las animaciones marcan su propio ritmo
     bool trabaja = (vista == LISTA && cuenta("w")) || ((vista == SESION || vista == DATOS) && buscar(sel) && buscar(sel)->estado == 'w');
     uint32_t cada = mueve || vista == DESTELLO || vista == CARGA || (franja && t0 - tFranja < 400) ? 0 : vista == REPOSO || vista == AVISO || vista == ANIMA || !d.conectado || (vista == SESION && !chatListo) || (vista == IMAGEN && !fLista) ? 33 : miniPide[0] && vista == SESION ? 80 : trabaja ? 66 : 500;
-    if (capturar) mandarCaptura();
-    else if (vista == IMAGEN && (fLista || redTira || franjaFoto)) delay(1);      // la foto ya está en la pantalla
+#if DEPURAR
+    if (capturar) mandarCaptura(); else
+#endif
+    if (vista == IMAGEN && (fLista || redTira || franjaFoto)) delay(1);      // la foto ya está en la pantalla
     else if (sucio || t0 - td >= cada) { sucio = false; td = t0; uint32_t u = micros(); lienzoCuadro(dibujar); us += micros() - u; cuadros++; }
     else delay(4);
     if (t0 - tl > 200) {
@@ -804,5 +855,7 @@ void loop() {
         nivel += (meta - nivel) / 4 + (meta > nivel) - (meta < nivel); ledcWrite(TFT_BL, constrain(nivel, 5, 255));
     }
     { static uint32_t te = 0; if (t0 - te > 15) { te = t0; alumbrar(t0); } }
-    if (t0 - t1 > 10000) { Serial.printf("[ui] vista %d, %.1f cuadros/s, %.1f ms por cuadro, RAM %u (mín %u), video %u, luz %d\n", vista, cuadros * 1000.f / (t0 - t1), cuadros ? us / 1000.f / cuadros : 0, (unsigned)ramLibre(), (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT), (unsigned)vCuadros, luz); vCuadros = 0; t1 = t0; cuadros = us = 0; }
+#if DEPURAR
+    if (t0 - t1 > 10000) { traza("[ui] vista %d, %.1f cuadros/s, %.1f ms por cuadro, RAM %u (mín %u), video %u, luz %d\n", vista, cuadros * 1000.f / (t0 - t1), cuadros ? us / 1000.f / cuadros : 0, (unsigned)ramLibre(), (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT), (unsigned)vCuadros, luz); vCuadros = 0; t1 = t0; cuadros = us = 0; }
+#endif
 }
