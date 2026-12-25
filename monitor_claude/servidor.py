@@ -69,10 +69,11 @@ def juntar():
     for s in todas:
         h = hooks.get(s["id"])
         if h and h["t"] >= s["desde"] - 1:
+            seguia = s["estado"] in ("trabaja", "permiso") and s["inicio"]
             s.update(estado=h["estado"], desde=h["t"], accion=h["detalle"] or s["accion"])
-            if h["estado"] == "trabaja":
+            if h["estado"] == "trabaja" and not seguia:
                 s["inicio"] = h["t"]
-        vista = memoria["vistas"].get(s["id"], 0) >= s["desde"]
+        vista = max(memoria["vistas"].get(s["id"], 0), s.get("enfocada", 0)) >= s["desde"]      # leída en la placa o abierta en la app
         if s["estado"] in ("termino", "fallo") and (vista or time.time() - s["desde"] > 12 * 3600):
             s["estado"] = "leida" if vista else "quieta"
     # primero lo que te detiene, luego las fijadas, y después el resto: activas y recientes
@@ -83,7 +84,7 @@ def juntar():
 def compacto(s):
     vent = 1_000_000 if s["ctx"] > 200_000 or CFG.get("ventana_1m", True) else 200_000
     return {"id": s["id"], "ti": latin(s["titulo"], 48).replace("\n", " "), "pr": latin(s["proyecto"], 24), "es": s["estado"],
-            "de": int(s["inicio"] if s["estado"] == "trabaja" and s["inicio"] else s["desde"]), "ac": latin(s["accion"], 46).replace("\n", " "), "ul": latin(s["ultimo"][:200], 46).replace("\n", " "), "ct": s["ctx"], "pc": min(100, round(100 * s["ctx"] / vent)),
+            "de": int(s["inicio"] if s["estado"] == "trabaja" and s["inicio"] else s["desde"]), "ac": latin(s["accion"], 46).replace("\n", " "), "ul": latin(s["ultimo"][:200], 70).replace("\n", " "), "pd": latin(s.get("pedido", "")[:300], 90).replace("\n", " "), "ct": s["ctx"], "pc": min(100, round(100 * s["ctx"] / vent)),
             "mb": round(s["bytes"] / 1e6, 1), "mo": s["modelo"], "tu": s["turno"], "eq": s["equipo"], "mu": s["id"] in memoria["mudas"], "fi": bool(s.get("fija")), "re": (2 if piden.get(s["id"]) else 1) if s["id"] in esperas and s["estado"] in ("termino", "leida", "quieta") else 0}
 
 

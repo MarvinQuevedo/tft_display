@@ -64,6 +64,18 @@ def _es_prompt(o):
     return isinstance(c, str) or any(isinstance(b, dict) and b.get("type") in ("text", "image") for b in c or [])
 
 
+def _encolado(o):
+    """Lo que la persona escribió mientras Claude trabajaba: no queda como mensaje, sino como adjunto."""
+    a = o.get("attachment")
+    if o.get("type") != "attachment" or not isinstance(a, dict) or a.get("type") != "queued_command" or a.get("commandMode") != "prompt":
+        return ""
+    return _limpio(_texto({"content": a.get("prompt")}))
+
+
+def _pedido(txt):
+    return re.sub(r"<([a-z][\w-]*)\b[^>]*>.*?</\1>", "", txt, flags=re.S).strip()       # sin lo que agrega la app
+
+
 def _preguntas(i):
     r = []
     for q in i.get("questions") or []:
@@ -175,12 +187,12 @@ def _modelo(m):
     return f"{r[1].capitalize()} {r[2]}.{r[3]}" if r else (m or "?")[:14]
 
 
-def analizar(ruta):
+def analizar(ruta, cola=COLA):
     s = {"id": os.path.basename(ruta)[:-6], "titulo": "", "proyecto": "", "estado": "quieta", "desde": 0, "inicio": 0,
-         "ctx": 0, "bytes": os.path.getsize(ruta), "modelo": "?", "origen": "", "turno": 0, "accion": "", "ultimo": ""}
+         "ctx": 0, "bytes": os.path.getsize(ruta), "modelo": "?", "origen": "", "turno": 0, "accion": "", "ultimo": "", "pedido": ""}
     propio = auto = pedido = ""
     pend = {}
-    for o in _lineas(ruta):
+    for o in _lineas(ruta, cola):
         t, ty, m = _ts(o), o.get("type"), o.get("message")
         s["proyecto"] = os.path.basename(o["cwd"]) if o.get("cwd") else s["proyecto"]
         s["origen"] = o.get("entrypoint") or s["origen"]
@@ -192,6 +204,7 @@ def analizar(ruta):
             s["turno"] = o.get("durationMs", 0) // 1000
         elif ty == "system" and o.get("subtype") == "compact_boundary":
             s["ctx"] = 0
+        pedido = _pedido(_encolado(o)) or pedido
         if not isinstance(m, dict):
             continue
         if ty == "user":
@@ -204,7 +217,8 @@ def analizar(ruta):
                     s.update(estado="quieta", desde=t, accion="Interrumpida")
                     pend.clear()
                     continue
-                pedido = txt or pedido
+                if not re.match(r"\[SYSTEM NOTIFICATION|Stop hook|Caveat:", txt):
+                    pedido = _pedido(txt) or pedido
                 if s["estado"] != "trabaja":
                     s["inicio"] = t
                 s.update(estado="trabaja", desde=t, accion="Pensando")
@@ -234,6 +248,7 @@ def analizar(ruta):
                 s.update(estado="trabaja", desde=t)
     if s["estado"] == "trabaja" and PREGUNTAS & set(pend.values()):
         s["estado"] = "permiso"                # accion ya trae la pregunta
+    s["pedido"] = pedido
     s["titulo"] = propio or auto or pedido.replace("\n", " ")[:60] or s["proyecto"]
     return s
 
@@ -276,7 +291,7 @@ def _completar(s, a, v):
     fija = bool(a.get("isStarred"))
     if a.get("isArchived") or not (fija or v or a or (s["origen"] == "cli" and time.time() - s["desde"] < 86400)):
         return None
-    s = dict(s, fija=fija, abierta=bool(v), titulo=a.get("title") or v.get("name") or s["titulo"])
+    s = dict(s, fija=fija, abierta=bool(v), enfocada=(a.get("lastFocusedAt") or 0) / 1000, titulo=a.get("title") or v.get("name") or s["titulo"])
     st, t = v.get("status"), v.get("updatedAt", 0) / 1000
     if st == "waiting" and s["estado"] != "permiso":
         s.update(estado="permiso", desde=t, accion=str(v.get("waitingFor") or s["accion"]))
@@ -300,9 +315,13 @@ def sesiones():
     for _, m, r in sorted(rutas, reverse=True)[:MAXIMO * 2]:
         c = _cache.get(r)
         if not c or c[0] != m:
-            c = _cache[r] = (m, analizar(r))
+            s = analizar(r)
+            if not (s["pedido"] and s["inicio"]) and s["bytes"] > COLA:      # turno muy largo: empezó más atrás de lo que se lee
+                a = c[1] if c else analizar(r, 8 * COLA)
+                s["pedido"], s["inicio"] = s["pedido"] or a["pedido"], s["inicio"] or a["inicio"]
+            c = _cache[r] = (m, s)
         s = c[1]
-        if s["estado"] == "trabaja" and time.time() - m > 1800:
+        if s["estado"] == "trabaja" and time.time() - m > 1800 and vivas.get(s["id"], {}).get("status") != "busy":
             s = dict(s, estado="quieta")       # sin escribir en 30 min: se cerró a medias
         s = _completar(s, app.get(s["id"], {}), vivas.get(s["id"], {})) if s["desde"] else None
         if s:
@@ -325,7 +344,9 @@ def _chat(ident, n, cola):
     rutas = glob.glob(f"{RAIZ}/*/{ident}.jsonl")
     msgs = []
     for o in _lineas(rutas[0], cola) if rutas else []:
-        m = o.get("message")
+        m, x = o.get("message"), _encolado(o)
+        if x:
+            msgs.append({"yo": True, "x": x, "t": o.get("timestamp") or "", "h": int(_ts(o)), "im": []})
         if not isinstance(m, dict) or o.get("type") not in ("user", "assistant"):
             continue
         yo = _es_prompt(o)

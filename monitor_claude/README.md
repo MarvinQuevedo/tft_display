@@ -24,6 +24,23 @@ Primero las que piden permiso, luego las **fijadas** en la app de escritorio (co
 de la app de los últimos 7 días. No salen las archivadas ni las automáticas (`claude -p`, SDK). Las de terminal ya
 cerradas salen durante un día.
 
+## Estados en la pantalla principal
+
+| Estado | Cuánto dura |
+|--------|-------------|
+| Trabajando | mientras Claude trabaja; si hay varias, se turnan cada 6 s |
+| Necesita tu permiso | hasta que respondas |
+| Terminó | 5 min a pantalla completa, o hasta que la abras; luego queda «sin leer» |
+| Falló | 1 h, y luego queda «sin leer» |
+| Sin leer | hasta abrirla en la placa o en la PC, o 12 h |
+| Todo tranquilo | cuando no pasa nada: el reloj crece |
+| Sin conexión | mientras no aparezca el WiFi o la PC; se reconecta sola |
+
+- Los turnos de menos de 2 minutos no lanzan el aviso de «Terminó»: pasan directo a «sin leer» (`aviso_desde_segundos` en la configuración).
+- Toques: la hora abre la lista, el globo y Tsuki abren la sesión de la que habla, «sin leer» abre la más reciente sin leer y el otro contador abre la lista.
+- El contexto solo se muestra desde 75 %.
+- Para probar por serie: `V 1` y `E x` (`p t f w q d u`) fingen un estado; `K n` muestra el arranque en la etapa n.
+
 ## Imágenes en el chat
 
 Salen las que pegaste y los archivos que Claude te mandó (de los videos, un cuadro; necesita `ffmpeg`). La PC guarda la

@@ -49,11 +49,11 @@ def limpiar(n):
     return out
 
 VECTOR = CRUDO.endswith(".png")
-FILAS = ["trabaja", "termino", "permiso", "fallo", "calma", "cara"]
+FILAS = ["trabaja", "termino", "permiso", "fallo", "calma", "conecta", "cara"]
 
 def celdas(n, k):
     if VECTOR:
-        im = Image.open(CRUDO).convert("RGBA"); w, h = im.width // 6, im.height // 6; f = FILAS.index(n)
+        im = Image.open(CRUDO).convert("RGBA"); w, h = im.width // 6, im.height // len(FILAS); f = FILAS.index(n)
         return [im.crop((i * w, f * h, i * w + w, f * h + h)) for i in range(k)]
     im = limpiar(n); w, h = im.width // 3, im.height // 2
     return [im.crop((i % 3 * w, i // 3 * h, i % 3 * w + w, i // 3 * h + h)) for i in range(k)]
@@ -96,9 +96,11 @@ def emitir(nombre, cuadros):
     out.append(f"static const Sprite S_{nombre} = {{{w}, {h}, {len(cuadros)}, P_{nombre}, D_{nombre}}};")
     print(nombre, w, h, len(cuadros)); muestra.append(q.convert("RGBA").crop((0, 0, w, h * len(cuadros))))
 
-for n in ("trabaja", "termino", "permiso", "fallo", "calma"):
+for n in ("trabaja", "termino", "permiso", "fallo", "calma", "conecta"):
     cs = anclar(celdas(n, 6), n == "termino"); b = caja(cs); cs = [c.crop(b) for c in cs]; w, h = cs[0].size
     for suf, mw, mh in (("", 104, 98), ("_G", 230, 172)):
+        if not suf and n == "conecta":
+            continue                              # solo sale en grande, al arrancar
         if suf and n == "calma":
             mw = 172                              # dormida, más chica: junto al reloj de la pantalla principal
         k = min(mw / w, mh / h); tam = (max(1, round(w * k)), max(1, round(h * k)))

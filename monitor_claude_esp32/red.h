@@ -10,10 +10,11 @@
 #include "secrets.h"
 
 struct Sesion {
-    char id[37], titulo[100], proyecto[50], accion[96], ultimo[96], modelo[20], equipo[16];
+    char id[37], titulo[100], proyecto[50], accion[96], ultimo[120], pedido[150], modelo[20], equipo[16];
     char estado;            // p=permiso f=fallo t=terminó w=trabaja l=leída q=quieta
     uint32_t desde, ctx, turno; uint8_t pct; float mb; bool muda, fija; uint8_t responde;       // 1 en reposo, 2 además terminó con una pregunta
 };
+struct Contador { int n; const char* t; uint16_t f, c; };      // casilla de abajo en la principal
 struct Aviso { char id[37], titulo[100], equipo[16]; String texto; char tipo; uint32_t turno, hora, llego; bool prueba; };
 struct Pregunta { char id[37], q[470], op[4][122], de[4][122]; int n; uint8_t i, tot, nop; bool multi, tj; };      // tj: tarjeta con botones de la app
 struct Datos {
@@ -60,7 +61,7 @@ static void recibir(uint8_t* p, size_t len) {
             if (red.n >= 16) break;
             Sesion& s = red.s[red.n++];
             strlcpy(s.id, o["id"] | "", sizeof s.id); strlcpy(s.titulo, o["ti"] | "", sizeof s.titulo);
-            strlcpy(s.proyecto, o["pr"] | "", sizeof s.proyecto); strlcpy(s.accion, o["ac"] | "", sizeof s.accion); strlcpy(s.ultimo, o["ul"] | "", sizeof s.ultimo);
+            strlcpy(s.proyecto, o["pr"] | "", sizeof s.proyecto); strlcpy(s.accion, o["ac"] | "", sizeof s.accion); strlcpy(s.ultimo, o["ul"] | "", sizeof s.ultimo); strlcpy(s.pedido, o["pd"] | "", sizeof s.pedido);
             strlcpy(s.modelo, o["mo"] | "", sizeof s.modelo); strlcpy(s.equipo, o["eq"] | "", sizeof s.equipo);
             s.estado = letraEstado(o["es"] | ""); s.desde = o["de"]; s.ctx = o["ct"]; s.pct = o["pc"]; s.mb = o["mb"]; s.turno = o["tu"]; s.muda = o["mu"]; s.fija = o["fi"]; s.responde = o["re"];
         }

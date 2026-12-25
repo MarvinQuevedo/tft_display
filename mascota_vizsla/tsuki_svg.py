@@ -91,11 +91,26 @@ def laptop(yi, yd):
         c += path(f"M{x-17} {284+dy}V{268+dy}Q{x} {248+dy} {x+17} {268+dy}V{284+dy}Q{x} {296+dy} {x-17} {284+dy}Z", P) + path(f"M{x-5} {287+dy}V{279+dy}M{x+6} {287+dy}V{279+dy}", w=4)
     return c
 
+def teclea(i):
+    """De frente, con la laptop baja: se ven los brazos, y las patitas suben y golpean por turnos."""
+    izq, der = [(0, 1), (0, .55), (.55, 0), (1, 0), (.55, 0), (0, .55)][i]      # altura de cada pata: 0 en las teclas, 1 arriba
+    c = sentada(a_cola=[10, 4, -4, -10, -4, 4][i], laptop=True) + collar()
+    for sg, h in ((-1, izq), (1, der)):
+        y = 300 - 46 * h; x = 214 + 8 * h
+        d = f"M210 236Q{240 + 6 * h:.0f} {262 - 14 * h:.0f} {x:.0f} {y:.0f}"
+        b = path(d, w=40) + elip(x - 4, y + 2, 23, 19, P, B) + path(d, stroke=P, w=28) + path(f"M{x-11:.0f} {y+15:.0f}v-9M{x+1:.0f} {y+16:.0f}v-9", w=4)
+        if not h:                                   # golpe: rayitas a los lados
+            b += path("M252 288l15 -11M256 303h18", stroke=DOR, w=6)
+        c += g(b, "" if sg > 0 else "translate(340 0) scale(-1 1)")
+    c += path("M84 302H256L247 350H93Z", "#3a3440") + path("M76 350H264", w=10)
+    c += path("M177 314A13 13 0 1 0 177 337A9.5 9.5 0 1 1 177 314Z", MOR, "none", 0)
+    lado = -1 if izq < der else 1                   # mira la pata que golpea
+    return c + g(cabeza("abierto", "lengua", -7, 2 * lado, -2 * lado, 5 * lado, 9), f"translate(0 {[0, 3, 0, 0, 3, 0][i]}) rotate({1.5 * lado} 170 200)")
+
 def cuadro(estado, i):
     f = i / 6 * 2 * math.pi; s, c = math.sin(f), math.cos(f)
     if estado == "trabaja":
-        cab = cabeza("abierto", "lengua", -7, 2 * s, 2 * s, 5 * s, 9)
-        return sentada(a_cola=10 * s, laptop=True) + laptop(-10 * max(0, s), -10 * max(0, -s)) + collar() + g(cab, f"translate(0 {2*abs(s):.1f})")
+        return teclea(i)
     if estado == "termino":
         h = [0, -16, -30, -34, -22, -6][i]; v = [10, 34, 56, 62, 44, 20][i]
         cu = g(cola(-28 + 30 * (-1) ** i), "translate(0 -26)")
@@ -117,6 +132,13 @@ def cuadro(estado, i):
             pts = " ".join(f"{x + (r if j % 2 == 0 else r*.45)*math.sin(j*math.pi/5):.1f},{y - (r if j % 2 == 0 else r*.45)*math.cos(j*math.pi/5):.1f}" for j in range(10))
             out += el("polygon", points=pts, fill=DOR, stroke=B, stroke_width=4, stroke_linejoin="round")
         return out
+    if estado == "conecta":                        # arranque: una punta del cable en cada pata; cuadros 1-3 miran a la izquierda y 4-6 a la derecha
+        lado, s = (-1, i - 1) if i < 3 else (1, i - 4)
+        cu = sentada(laptop=True).replace(cola(0), "")
+        for sg in (-1, 1):
+            brazo = path("M196 228C226 232 256 242 280 248Q298 262 284 280C252 286 220 276 194 262Z", P) + path("M276 279V268M286 276V266", w=4)
+            cu += g(brazo, ("" if sg > 0 else "translate(340 0) scale(-1 1) ") + f"translate({5 * s if sg == lado else 0} 0)")
+        return cu + collar() + g(cabeza("abierto", "lengua", -7, 4 * s, -4 * s, 9 * lado, 8), f"translate(0 {2 * abs(s)}) rotate({4 * lado} 170 200)")
     # calma: echada, con la cabeza sobre las patas
     r = 3 * s
     cu = path(f"M126 {238-r}C176 {186-r} 292 {196-r} 316 {268-r}C330 318 306 346 262 348H120Z", P) + path("M232 264C262 250 296 272 292 316", stroke=S, w=6)
@@ -127,13 +149,14 @@ def cuadro(estado, i):
 CARAS = {"trabaja": dict(ojos="abierto", bo="lengua", cejas=-9, my=6), "termino": dict(ojos="feliz", bo="abierta", oi=10, od=10), "permiso": dict(ojos="abierto", bo="normal", cejas=11, my=-4),
          "fallo": dict(ojos="x", bo="ondulada", cejas=12), "calma": dict(ojos="dormido", bo="normal", cejas=4)}
 ESTADOS = ["trabaja", "termino", "permiso", "fallo", "calma"]
+POSES = ESTADOS + ["conecta"]
 
 def svg(c):
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-90 0 520 360" width="520" height="360">{c}</svg>'
 
 if __name__ == "__main__":
     d = sys.argv[1]; os.makedirs(d, exist_ok=True); hoja = []
-    for e in ESTADOS:
+    for e in POSES:
         for i in range(6):
             t = svg(cuadro(e, i)); hoja.append(t); open(f"{d}/{e}_{i+1}.svg", "w").write(t)
     BW = 10                                        # caras a 38 px: contorno más grueso
