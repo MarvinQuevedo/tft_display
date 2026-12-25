@@ -1,8 +1,9 @@
 """Genera tsuki.h (sprites) y letras.h (fuentes) para el monitor.
   uvx --with pillow python -I monitor_claude_esp32/generar_datos.py <hojas> <carpeta con BarlowSemiCondensed-*.ttf> monitor_claude_esp32
 <hojas>: "-" para hacer solo las letras; o la carpeta con las hojas de Codex, o el PNG transparente de mascota_vizsla/svg/hoja.html (6 columnas de 520x360).
-Sprites: paleta de 128 colores con opacidad, 1 byte por pixel. Las fuentes Barlow tienen licencia OFL."""
-import colorsys, sys
+Junto a ese PNG van variantes_<estado>.png (4 filas de 520x390): las otras animaciones de cada estado.
+Sprites: paleta de 64 colores con opacidad y filas comprimidas en tramos: byte = largo-1 (2 bits) y color (6 bits); con 3, el byte que sigue es largo-4. Las fuentes Barlow tienen licencia OFL."""
+import colorsys, os, sys
 from PIL import Image, ImageDraw, ImageFont
 
 CRUDO, FUENTES, SALE = sys.argv[1:4]
@@ -80,22 +81,39 @@ def escalar(c, tam):
     return p.convert("RGBA")
 
 out = ["// Generado por generar_datos.py: no editar a mano. Mascota: Tsuki.", "#pragma once", "#include <Arduino.h>",
-       "struct Sprite { int16_t w, h, n; const uint32_t* pal; const uint8_t* px; };   // pal: 0xAARRGGBB"]
+       "struct Sprite { int16_t w, h, n, ms; const uint32_t* pal; const uint16_t* fila; const uint8_t* px; };   // pal: 0xAARRGGBB; ms: lo que dura un cuadro; fila: dónde empieza cada una, en pares de bytes"]
 total = 0; muestra = []
-def emitir(nombre, cuadros):
+def tramos(l):
+    """Una fila de índices, comprimida y completada a un número par de bytes."""
+    r, i = bytearray(), 0
+    while i < len(l):
+        j = i + 1
+        while j < len(l) and l[j] == l[i] and j - i < 259: j += 1
+        r += bytes([(j - i - 1) << 6 | l[i]]) if j - i < 4 else bytes([192 | l[i], j - i - 4]); i = j
+    return bytes(r) + b"\0" * (len(r) & 1)
+
+def emitir(nombre, cuadros, ms):
     global total
     w, h = cuadros[0].size
     tira = Image.new("RGBA", (w, h * len(cuadros)))
     for i, c in enumerate(cuadros): tira.paste(c, (0, i * h))
-    q = tira.quantize(128, method=Image.Quantize.FASTOCTREE)
-    pal = q.getpalette("RGBA"); pal += [0] * (512 - len(pal))
-    cols = [f"0x{pal[i+3]:02X}{pal[i]:02X}{pal[i+1]:02X}{pal[i+2]:02X}" for i in range(0, 512, 4)]
-    d = q.tobytes(); total += len(d)
-    out.append(f"static const uint32_t P_{nombre}[128] PROGMEM = {{{','.join(cols)}}};")
+    q = tira.quantize(64, method=Image.Quantize.FASTOCTREE)
+    pal = q.getpalette("RGBA"); pal += [0] * (256 - len(pal))
+    cols = [f"0x{pal[i+3]:02X}{pal[i]:02X}{pal[i+1]:02X}{pal[i+2]:02X}" for i in range(0, 256, 4)]
+    px, d, donde, fila = q.tobytes(), bytearray(), {}, []
+    for y in range(h * len(cuadros)):              # las filas iguales, de un cuadro a otro, se guardan una vez
+        t = tramos(px[y * w:y * w + w])
+        if t not in donde: donde[t] = len(d) // 2; d += t
+        fila.append(donde[t])
+    assert len(d) < 131072, nombre
+    total += len(d) + 2 * len(fila) + 256
+    out.append(f"static const uint32_t P_{nombre}[64] PROGMEM = {{{','.join(cols)}}};")
+    out.append(f"static const uint16_t R_{nombre}[] PROGMEM = {{{','.join(map(str, fila))}}};")
     out.append(f"static const uint8_t D_{nombre}[] PROGMEM = {{{','.join(map(str, d))}}};")
-    out.append(f"static const Sprite S_{nombre} = {{{w}, {h}, {len(cuadros)}, P_{nombre}, D_{nombre}}};")
-    print(nombre, w, h, len(cuadros)); muestra.append(q.convert("RGBA").crop((0, 0, w, h * len(cuadros))))
+    out.append(f"static const Sprite S_{nombre} = {{{w}, {h}, {len(cuadros)}, {ms}, P_{nombre}, R_{nombre}, D_{nombre}}};")
+    print(nombre, w, h, len(d) // 1024, "KB"); muestra.append(q.convert("RGBA").crop((0, 0, w, h * len(cuadros))))
 
+BASE = {"trabaja": 170, "termino": 95, "permiso": 200, "fallo": 200, "calma": 420, "conecta": 200}
 for n in ("trabaja", "termino", "permiso", "fallo", "calma", "conecta"):
     cs = anclar(celdas(n, 6), n == "termino"); b = caja(cs); cs = [c.crop(b) for c in cs]; w, h = cs[0].size
     for suf, mw, mh in (("", 104, 98), ("_G", 230, 172)):
@@ -104,9 +122,18 @@ for n in ("trabaja", "termino", "permiso", "fallo", "calma", "conecta"):
         if suf and n == "calma":
             mw = 172                              # dormida, más chica: junto al reloj de la pantalla principal
         k = min(mw / w, mh / h); tam = (max(1, round(w * k)), max(1, round(h * k)))
-        emitir(n.upper() + suf, [escalar(c, tam) for c in cs])
+        emitir(n.upper() + suf, [escalar(c, tam) for c in cs], BASE[n])
 cs = celdas("cara", 5); b = caja(cs); k = min(38 / (b[2] - b[0]), 38 / (b[3] - b[1]))
-emitir("CARA", [escalar(c.crop(b), (round((b[2] - b[0]) * k), round((b[3] - b[1]) * k))) for c in cs])
+emitir("CARA", [escalar(c.crop(b), (round((b[2] - b[0]) * k), round((b[3] - b[1]) * k))) for c in cs], 1000)
+if VECTOR:
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../mascota_vizsla")); from variantes import MS, VARIANTES
+    for n, vs in VARIANTES.items():
+        im = Image.open(f"{os.path.dirname(CRUDO)}/variantes_{n}.png").convert("RGBA"); w, h = im.width // 6, im.height // 4
+        for f, (nombre, _) in enumerate(vs[1:]):
+            cs = [im.crop((i * w, f * h, i * w + w, f * h + h)) for i in range(6)]; b = caja(cs); cs = [c.crop(b) for c in cs]
+            k = min(172 / cs[0].width, 172 / cs[0].height)
+            emitir(f"{n.upper()}_{f + 2}", [escalar(c, (round(c.width * k), round(c.height * k))) for c in cs], MS[nombre])
+        out.append(f"static const Sprite* const V_{n.upper()}[5] = {{&S_{n.upper()}_G, " + ", ".join(f"&S_{n.upper()}_{k}" for k in range(2, 6)) + "};")
 open(f"{SALE}/tsuki.h", "w").write("\n".join(out) + "\n")
 print("sprites KB", total // 1024)
 

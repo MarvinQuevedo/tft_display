@@ -7,7 +7,7 @@
  * Núcleo 1: dibujo y táctil. Núcleo 0: WiFi + WebSocket seguro (red.h) y envío a la pantalla (EspLienzo).
  * Serie 115200, una orden por línea (serial_tools/pantalla.py las manda y guarda capturas):
  * Versión final, sin nada de esto: FINAL=1 delante de ./placa.sh
- *   P n baja hasta la imagen n del chat · I información · C captura · O id abre esa sesión · E q la principal finge ese estado (p t f w q; d sin conexión, u: sin leer; E solo: normal) · K n arranque en la etapa n · V n abre la vista n · T x y toca · D x0 y0 x1 y1 ms arrastra · A t|p|f aviso de prueba · S k suena k
+ *   P n baja hasta la imagen n del chat · I información · C captura · O id abre esa sesión · E q la principal finge ese estado (p t f w q; d sin conexión, u: sin leer; E solo: normal; E x n: con la animación n, de 0 a 4) · K n arranque en la etapa n · V n abre la vista n · T x y toca · D x0 y0 x1 y1 ms arrastra · A t|p|f aviso de prueba · S k suena k
  */
 #include <vector>
 #define LIENZO_BUFERES 2       // el resto de la RAM es para TLS, el chat y las miniaturas
@@ -121,18 +121,25 @@ static void boton(int x, int y, int w, int h, const char* t, uint16_t f, uint16_
     rect(x, y, w, h, f); if (hueco) rect(x + 2, y + 2, w - 4, h - 4, bajo);
     letraC(F18, x + w / 2, y + h / 2 + 6, t, c);
 }
-static const Sprite& cuerpo(char e, bool g) {
+static int varia = 0, variaFija = -1;               // cuál de las 5 animaciones del estado toca; fija: solo para probar por serie
+static void variar(char e) {                        // otra al cambiar de estado y cada 30 s (en la galería, cada 3)
+    static char de = 0; static uint32_t t = 0;
+    if (!fy && (e != de || tc - t >= (vista == ANIMA ? 3000u : 30000u))) { varia = (varia + 2) % 5; de = e; t = tc; }
+    if (variaFija >= 0) varia = variaFija;
+}
+static const Sprite& cuerpo(char e, bool g) {       // g: grande, con sus variantes
+    if (g) variar(e);
     switch (e) {
-        case 'w': return g ? S_TRABAJA_G : S_TRABAJA; case 't': case 'l': return g ? S_TERMINO_G : S_TERMINO;
-        case 'p': return g ? S_PERMISO_G : S_PERMISO; case 'f': return g ? S_FALLO_G : S_FALLO; default: return g ? S_CALMA_G : S_CALMA;
+        case 'w': return g ? *V_TRABAJA[varia] : S_TRABAJA; case 't': case 'l': return g ? *V_TERMINO[varia] : S_TERMINO;
+        case 'p': return g ? *V_PERMISO[varia] : S_PERMISO; case 'f': return g ? *V_FALLO[varia] : S_FALLO; default: return g ? *V_CALMA[varia] : S_CALMA;
     }
 }
-static int cuadro(char e) { return tc / (e == 'q' ? 420 : e == 't' ? 95 : e == 'w' ? 170 : 200); }
+static int cuadro(const Sprite& s) { return tc / s.ms; }
 static uint16_t halo(char e) { return e == 't' ? H_ACE : e == 'p' ? H_NAR : e == 'f' ? H_ROJ : e == 'w' ? H_AZU : H_NOC; }
 static void sombra(float cx, float cy, float r, uint16_t bg, uint16_t c) {      // borde difuminado: sombra, o resplandor sobre fondo oscuro
     for (int i = 5; i; i--) circulo(cx, cy, r + i * 2, mezcla(bg, c, (6 - i) * 2));
 }
-static void tsuki(char e, int cx, int cy, int r, uint16_t bg) { sombra(cx, cy, r, bg, bg == FONDO ? halo(e) : TINTA); circulo(cx, cy, r, halo(e)); const Sprite& s = cuerpo(e, false); sprite(s, cuadro(e), cx - s.w / 2, cy - s.h / 2 + (e == 'q' ? 0 : 2)); }
+static void tsuki(char e, int cx, int cy, int r, uint16_t bg) { sombra(cx, cy, r, bg, bg == FONDO ? halo(e) : TINTA); circulo(cx, cy, r, halo(e)); const Sprite& s = cuerpo(e, false); sprite(s, cuadro(s), cx - s.w / 2, cy - s.h / 2 + (e == 'q' ? 0 : 2)); }
 static void coloresAviso(char k, uint16_t& f, uint16_t& c) { f = k == 'p' ? NARANJA : k == 'f' ? ROJO : ACENTO; c = k == 'f' ? BLANCO : TINTA; }
 static const char* palabra(char k) { return k == 'p' ? "Te necesita" : k == 'f' ? "Falló" : "Terminó"; }
 
@@ -192,13 +199,12 @@ static void pCarga() {
     letraC(F16, 32, 183, "WiFi", fin ? TINTA : BLANCO); letraC(F16, 290, 183, "PC", fin ? TINTA : BLANCO);
     if (fin) {
         cable(60, Y, 100, 206, 160, 190); cable(160, 190, 220, 206, 260, Y);
-        const Sprite& s = S_TERMINO_G; sprite(s, cuadro('t'), 160 - s.w / 2, 196 - s.h);
+        const Sprite& s = S_TERMINO_G; sprite(s, cuadro(s), 160 - s.w / 2, 196 - s.h);
         letraC(F24, 160, 226, "¡Todo listo!", TINTA); return;
     }
-    const Sprite& s = S_CONECTA_G; sprite(s, (etapa ? 3 : 0) + (int)(1.5f + 1.4f * vai), 160 - s.w / 2, 196 - s.h);
     float gi = wifi ? 15 * (1 - sal(tr(u + (etapa > 1 ? 9 : 0), 0, .16f))) : 15 + 5 * vai, gd = pc ? 15 * (1 - sal(tr(u, 0, .16f))) : etapa ? 15 + 5 * vai : 17;
-    cable(106, Y, 160, 216, 214, Y); cable(80 + gi, Y, 92, Y + 3, 106, Y); cable(214, Y, 228, Y + 3, 240 - gd, Y);
-    enchufe(60 + gi, Y, -1); enchufe(260 - gd, Y, 1);
+    cable(80 + gi, Y, 92, Y + 2, 108, Y); cable(212, Y, 228, Y + 2, 240 - gd, Y); enchufe(60 + gi, Y, -1); enchufe(260 - gd, Y, 1);
+    const Sprite& s = S_CONECTA_G; sprite(s, (etapa ? 3 : 0) + (int)(1.5f + 1.4f * vai), 160 - s.w / 2, 196 - s.h);      // el tramo del medio y las patitas que lo agarran vienen en el dibujo
     for (int k = 0; k < 3; k++) {                   // por el cable ya enchufado corre la señal
         float t = fmodf(tc / 900.f + k / 3.f, 1), v = 1 - t; if (!wifi) break;
         circulo(v * v * 106 + 2 * v * t * 160 + t * t * 214, v * v * Y + 2 * v * t * 216 + t * t * Y, 2.2f, BLANCO);
@@ -276,10 +282,8 @@ static void pReposo() {
     if (e == 'q') { snprintf(b, sizeof b, "%s %d de %s", DIA[x.tm_wday], x.tm_mday, MES[x.tm_mon]); letra(F13, 12, 20, b, c2); letra(F60, 10, 74, h, c); }      // sin nada que contar, manda el reloj
     else { letra(F24, 12, 28, h, c); snprintf(b, sizeof b, "%s %d %.3s", DI[x.tm_wday], x.tm_mday, MES[x.tm_mon]); letra(F13, 20 + ancho(F24, h), 28, b, c2); }
     const Sprite& g = e == 'd' ? S_CONECTA_G : cuerpo(e, true); float vai = sinf(tc / 260.f);
-    sprite(g, e == 'd' ? (int)(1.5f + 1.4f * vai) : cuadro(e), cx - g.w / 2, 190 - g.h);
-    if (e == 'd') {                                 // con el cable desenchufado, buscando dónde va
-        cable(cx - 54, 144, cx, 210, cx + 54, 144); cable(cx + 54, 144, cx + 70, 146, 330, 140); cable(168 + 4 * vai, 144, 178, 147, cx - 54, 144); enchufe(148 + 4 * vai, 144, -1);
-    }
+    if (e == 'd') { cable(cx + 52, 144, cx + 70, 146, 330, 140); cable(168 + 4 * vai, 144, 178, 146, cx - 52, 144); enchufe(148 + 4 * vai, 144, -1); }      // desenchufado, buscando dónde va
+    sprite(g, e == 'd' ? (int)(1.5f + 1.4f * vai) : cuadro(g), cx - g.w / 2, 190 - g.h);
     // lo que cuenta Tsuki
     const char* a = hace(p ? p->hora : s ? s->desde : 0); bool ya = !strcmp(a, "ahora"); String pie, q;
     if (s && s->pedido[0]) { pie = "Le pediste: "; pie += s->pedido; }
@@ -629,7 +633,7 @@ static const struct { char e; const char *n, *d; } GAL[5] = {{'w', "Trabaja", "C
 static void pAnima() {
     char e = GAL[gal].e; uint16_t f = FONDO, c = BLANCO; if (e == 'w') f = AZUL; else if (e != 'q') coloresAviso(e, f, c);
     fondo(f); const Sprite& s = cuerpo(e, true); int cx = min(222, 316 - s.w / 2);
-    sombra(cx, 108, 84, f, f == FONDO ? halo(e) : TINTA); circulo(cx, 108, 84, halo(e)); sprite(s, cuadro(e), cx - s.w / 2, 194 - s.h);
+    sombra(cx, 108, 84, f, f == FONDO ? halo(e) : TINTA); circulo(cx, 108, 84, halo(e)); sprite(s, cuadro(s), cx - s.w / 2, 194 - s.h);
     letra(F24, 12, 27, GAL[gal].n, c); letra(F13, 12, 45, GAL[gal].d, c); rect(0, 200, 320, 40, FONDO);
     boton(0, 204, 106, 36, "Volver", GRISO, BLANCO); boton(107, 204, 106, 36, "Repetir", GRISO, BLANCO); boton(214, 204, 106, 36, "Siguiente", BLANCO, TINTA);
 }
@@ -652,7 +656,7 @@ static void pDestello() {
         const uint16_t K[4] = {BLANCO, AZUL, NARANJA, ATINTA};
         for (int i = 0; i < 26; i++) { float cy = fmodf(i * 47 + t * (60 + i % 5 * 18), 250) - 8, cx = (i * 83) % 320 + 8 * sinf(t * 2 + i); if (t < .4f) break; if (i & 1) circulo(cx, cy, 4, K[i & 3]); else rect(cx, cy, 9 * fabsf(cosf(t * 4 + i)) + 1, 7, K[i & 3]); }
     }
-    if (t > .3f) { const Sprite& s = cuerpo(cola[0].tipo, true); sprite(s, cuadro(cola[0].tipo), 160 - s.w / 2, 98 - s.h / 2 + (int)(200 * (1 - sal(tr(t, .3f, .35f))))); }
+    if (t > .3f) { const Sprite& s = cuerpo(cola[0].tipo, true); sprite(s, cuadro(s), 160 - s.w / 2, 98 - s.h / 2 + (int)(200 * (1 - sal(tr(t, .3f, .35f))))); }
     letraC(F36, 160, (int)(270 - 42 * reb(tr(t, .5f, .4f))), palabra(cola[0].tipo), c);
 }
 static void pAviso() {
@@ -898,7 +902,7 @@ static void orden(char* l) {
         case 'C': capturar = true; break;
         case 'O': for (int i = 0; i < d.n; i++) if (strlen(l) > 9 && !strncmp(d.s[i].id, l + 2, strlen(l + 2))) { abrir(d.s[i].id, false); tToque = millis(); break; } break;
         case 'K': etapa = constrain(a, 0, 3); tEtapa = millis(); ir(CARGA); break;
-        case 'E': fingir = l[1] == ' ' ? l[2] : 0; break;
+        case 'E': fingir = l[1] == ' ' ? l[2] : 0; variaFija = fingir && l[3] == ' ' && l[4] >= '0' && l[4] < '5' ? l[4] - '0' : -1; break;
         case 'V': if ((a == DESTELLO || a == AVISO) && cola.empty()) break; if ((a == SESION || a == DATOS || a == PREGUNTA) && d.n) { abrir(d.s[min(b, d.n - 1)].id, false); }   /* una prueba no la marca como leída */ ir((Vista)constrain(a, 0, ANIMA)); tToque = millis(); break;
         case 'P': { int y = chatMas ? 24 : 4, n = 0; rChat.y = 0; for (auto& q : chat) { if (!q.m.im.empty() && n++ == a) { rChat.y = constrain(yIm(q, y) - 60.f, 0.f, rChat.tope()); traza("[imagen] %d,%d de %dx%d, %d en RAM\n", 6, YC + yIm(q, y) - (int)rChat.y, q.m.im[0].w, q.m.im[0].h, (int)minis.size()); } y += q.alto; } sucio = true; break; }
         case 'S': tocarSon(l[2], timbre, volumen ? volumen : 1); break;

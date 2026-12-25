@@ -39,7 +39,7 @@ cerradas salen durante un día.
 - Los turnos de menos de 2 minutos no lanzan el aviso de «Terminó»: pasan directo a «sin leer» (`aviso_desde_segundos` en la configuración).
 - Toques: la hora abre la lista, el globo y Tsuki abren la sesión de la que habla, «sin leer» abre la más reciente sin leer y el otro contador abre la lista.
 - El contexto solo se muestra desde 75 %.
-- Para probar por serie: `V 1` y `E x` (`p t f w q d u`) fingen un estado; `K n` muestra el arranque en la etapa n.
+- Para probar por serie: `V 1` y `E x` (`p t f w q d u`) fingen un estado, y `E x n` además fija la animación `n` (0 a 4); `K n` muestra el arranque en la etapa n.
 
 ## Imágenes en el chat
 
@@ -93,6 +93,8 @@ Los ajustes de esa ventana no se guardan, y el sonido, el LED y los paneles solo
 
 `mascota_vizsla/tsuki_svg.py` dibuja a Tsuki en SVG, por piezas. `mascota_vizsla/hacer_sprites.sh <carpeta de fuentes>`
 los convierte en `tsuki.h` y `letras.h` (generados: no editar a mano). Las fuentes son Barlow Semi Condensed (OFL).
+
+Cada estado tiene 5 animaciones (`mascota_vizsla/variantes.py`): cambian al pasar de estado y cada 30 s. Para verlas todas juntas: `python3 mascota_vizsla/variantes.py salida.html`. Los sprites van comprimidos por tramos de color; las filas repetidas se guardan una sola vez.
 
 ## Color
 

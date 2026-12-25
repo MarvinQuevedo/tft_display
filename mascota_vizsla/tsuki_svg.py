@@ -134,11 +134,15 @@ def cuadro(estado, i):
         return out
     if estado == "conecta":                        # arranque: una punta del cable en cada pata; cuadros 1-3 miran a la izquierda y 4-6 a la derecha
         lado, s = (-1, i - 1) if i < 3 else (1, i - 4)
-        cu = sentada(laptop=True).replace(cola(0), "")
+        cu = sentada(a_cola=[8, 0, -8, 8, 0, -8][i], laptop=True) + collar()
+        x = {-1: 65, 1: 275}; x[lado] += 5 * s * lado; d = f"M{x[-1]} 262Q170 390 {x[1]} 262"
+        for sg in (-1, 1):                         # brazos desde el hombro
+            m = f"M{170 + sg * 40} 238Q{170 + sg * 74} 286 {x[sg]} 260"
+            cu += path(m, w=40) + path(m, stroke=P, w=28)
+        cu += path(d, w=17) + path(d, stroke="#a06bff", w=10)       # el cable; las patitas cierran encima
         for sg in (-1, 1):
-            brazo = path("M196 228C226 232 256 242 280 248Q298 262 284 280C252 286 220 276 194 262Z", P) + path("M276 279V268M286 276V266", w=4)
-            cu += g(brazo, ("" if sg > 0 else "translate(340 0) scale(-1 1) ") + f"translate({5 * s if sg == lado else 0} 0)")
-        return cu + collar() + g(cabeza("abierto", "lengua", -7, 4 * s, -4 * s, 9 * lado, 8), f"translate(0 {2 * abs(s)}) rotate({4 * lado} 170 200)")
+            cu += g(elip(0, 0, 21, 19, P, B) + path("M-7 16v-10M6 17v-10", w=4), f"translate({x[sg]} 260) rotate({-18 * sg})")
+        return cu + g(cabeza("abierto", "lengua", -7, 4 * s, -4 * s, 9 * lado, 8), f"translate(0 {2 * abs(s)}) rotate({4 * lado} 170 200)")
     # calma: echada, con la cabeza sobre las patas
     r = 3 * s
     cu = path(f"M126 {238-r}C176 {186-r} 292 {196-r} 316 {268-r}C330 318 306 346 262 348H120Z", P) + path("M232 264C262 250 296 272 292 316", stroke=S, w=6)

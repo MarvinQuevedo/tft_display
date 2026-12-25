@@ -64,16 +64,16 @@ static void letraC(const Fuente& f, int xc, int y, const char* s, uint16_t c) { 
 
 static void sprite(const Sprite& s, int cuadro, int x, int y) {
     if (y >= fy + FH || y + s.h <= fy) return;
-    const uint8_t* p = s.px + (uint32_t)(cuadro % s.n) * s.w * s.h;
-    static uint16_t tono[128]; static const uint32_t* de = nullptr; static Ajuste con;
-    if (de != s.pal || con.sat != aj.sat || con.con != aj.con) { for (int i = 0; i < 128; i++) tono[i] = col(s.pal[i] & 0xFFFFFF); de = s.pal; con = aj; }
+    const uint16_t* fila = s.fila + (cuadro % s.n) * s.h;
+    static uint16_t tono[64]; static const uint32_t* de = nullptr; static Ajuste con;
+    if (de != s.pal || con.sat != aj.sat || con.con != aj.con) { for (int i = 0; i < 64; i++) tono[i] = col(s.pal[i] & 0xFFFFFF); de = s.pal; con = aj; }
     for (int j = max(fy, y), e = min(fy + FH, y + s.h); j < e; j++) {
-        const uint8_t* q = p + (j - y) * s.w;
-        uint16_t* d = fb + (j - fy) * W + x;
-        for (int i = 0; i < s.w; i++) {
-            uint8_t a = s.pal[q[i]] >> 24;
-            if (!a || x + i < 0 || x + i >= W) continue;
-            d[i] = a > 247 ? tono[q[i]] : mezcla(d[i], tono[q[i]], a >> 3);
+        const uint8_t* q = s.px + 2u * fila[j - y]; uint16_t* d = fb + (j - fy) * W;
+        for (int i = x, fin = x + s.w; i < fin;) {  // por tramos de un mismo color
+            uint8_t k = *q++, n = k >> 6; int z = i + (n < 3 ? n + 1 : *q++ + 4); k &= 63; uint8_t a = s.pal[k] >> 24;
+            if (a > 247) for (int m = max(i, 0), l = min(z, W); m < l; m++) d[m] = tono[k];
+            else if (a) for (int m = max(i, 0), l = min(z, W); m < l; m++) d[m] = mezcla(d[m], tono[k], a >> 3);
+            i = z;
         }
     }
 }
